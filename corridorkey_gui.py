@@ -10,8 +10,8 @@ It builds the same command the command-prompt launcher (run_interactive.py)
 builds, runs infer.py in the background and shows the live log. Theme selection and advanced controls live in Preferences. Render GPU is preflighted before every job; if CUDA-enabled PyTorch is missing and an NVIDIA driver is present, the app can install its pinned GPU packages.
 
 Start it with:  python CorridorKey_Studio.py (from the CorridorKey project folder)
-Needs:          pip install customtkinter   (numpy, opencv, pillow are already
-                in the project's requirements.txt)
+Needs:          use CorridorKey_GUI.bat for automatic setup.
+                Model assets are downloaded into weights/ and vfms/.
 """
 from __future__ import annotations
 
@@ -13108,6 +13108,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                     self._handle_render_gpu_probe_result(item[1])
                 elif kind == "render_gpu_install_finished":
                     self._handle_render_gpu_install_finished(item[1], item[2], item[3])
+                elif kind == "model_download_finished":
+                    self._handle_model_download_finished(item[1])
                 elif kind == "resource_metrics":
                     self._resource_monitor_pending = False
                     cpu_value, gpu_value = item[1], item[2]
@@ -13332,10 +13334,14 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             text="Live render pipeline  ·  stage activity from process logs and overall progress",
             font=self.f_small, text_color=SUBTLE, anchor="w").grid(
                 row=1, column=0, sticky="nw", padx=(14, 0), pady=(2, 0))
+        self.b_model_brain_download = self._pill(
+            header, "Download Model", self._start_model_download, 132)
+        self.b_model_brain_download.grid(
+            row=0, column=1, rowspan=2, sticky="e", padx=(8, 5))
         self.l_model_brain_state = ctk.CTkLabel(
             header, text="IDLE  ·  WAITING FOR RENDER", font=self.f_head,
             text_color=SUBTLE, fg_color=FIELD, corner_radius=9, padx=12, pady=7)
-        self.l_model_brain_state.grid(row=0, column=1, rowspan=2, sticky="e", padx=(8, 2))
+        self.l_model_brain_state.grid(row=0, column=2, rowspan=2, sticky="e", padx=(5, 2))
 
         content = ctk.CTkFrame(pg, fg_color="transparent")
         content.grid(row=1, column=0, sticky="nsew")
@@ -13413,6 +13419,162 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             row=6, column=0, sticky="nsew", padx=11, pady=(0, 11))
         self.model_brain_events_box.configure(state="disabled")
         self._model_brain_refresh(force=True)
+        # Offer the first-run model download only after the Model Brain UI exists.
+        # The large (multi-GB) assets are never downloaded silently in the background.
+        if not hasattr(self, "_model_download_prompted_session"):
+            self._model_download_prompted_session = False
+        if not hasattr(self, "_model_download_running"):
+            self._model_download_running = False
+        self.after(900, self._maybe_offer_model_download)
+
+    def _model_asset_paths(self) -> dict[str, Path]:
+        """Return model paths required by corridorkey.runtime.RuntimePaths."""
+        return {
+            "CorridorKey weights": ROOT / "weights" / "corridorkey_v2.safetensors",
+            "Foundation statistics": ROOT / "weights" / "foundation_stats.safetensors",
+            "C-RADIO foundation model": ROOT / "vfms" / "cradio" / "C-RADIOv4-SO400M",
+            "MoGe foundation model": ROOT / "vfms" / "moge" / "model.pt",
+            "RVM foundation model": ROOT / "vfms" / "rvm" / "pretrain_rvm_small16_256_204031069.npz",
+        }
+
+    def _missing_model_assets(self) -> list[str]:
+        """Check model assets without importing Torch or initializing CUDA."""
+        paths = self._model_asset_paths()
+        missing = []
+        weights = paths["CorridorKey weights"]
+        if not weights.is_file() and not weights.with_suffix(".pt").is_file():
+            missing.append("weights/corridorkey_v2.safetensors")
+        stats = paths["Foundation statistics"]
+        if not stats.is_file() and not stats.with_suffix(".pt").is_file():
+            missing.append("weights/foundation_stats.safetensors")
+        cradio = paths["C-RADIO foundation model"]
+        cradio_files = []
+        if cradio.is_dir():
+            try:
+                cradio_files = [p for p in cradio.rglob("*")
+                                if p.is_file() and ".cache" not in p.parts]
+            except OSError:
+                cradio_files = []
+        if not cradio_files:
+            missing.append("vfms/cradio/C-RADIOv4-SO400M/")
+        for label in ("MoGe foundation model", "RVM foundation model"):
+            if not paths[label].is_file():
+                missing.append(str(paths[label].relative_to(ROOT)).replace("\\", "/"))
+        return missing
+
+    def _maybe_offer_model_download(self) -> None:
+        """Offer a first-run download when required runtime files are absent."""
+        if getattr(self, "_model_download_prompted_session", False):
+            return
+        missing = self._missing_model_assets()
+        if not missing:
+            return
+        self._model_download_prompted_session = True
+        detail = "\n".join(f"  • {item}" for item in missing[:5])
+        answer = messagebox.askyesno(
+            "CorridorKey model files are missing",
+            "This computer does not have all CorridorKey model files yet.\n\n"
+            "Download the missing files now? The download is several GB and requires an internet connection.\n\n"
+            "Files will be saved inside this project in the weights\\ and vfms\\ folders.\n\n"
+            + detail,
+            parent=self)
+        if answer:
+            self._start_model_download()
+        else:
+            self._append(
+                "[Model Setup] Model files are not installed. Use Model Brain → Download Model whenever you are ready.",
+                tag="dim")
+
+    def _start_model_download(self) -> None:
+        """Download the CorridorKey checkpoint and its frozen foundation models."""
+        if getattr(self, "_model_download_running", False):
+            return
+        script = ROOT / "scripts" / "download_weights.py"
+        if not script.is_file():
+            messagebox.showerror(
+                "Model downloader not found",
+                "The project is missing scripts\\download_weights.py.\n\n"
+                "Restore the scripts folder from the CorridorKey repository, then try again.",
+                parent=self)
+            return
+        missing = self._missing_model_assets()
+        if not missing:
+            messagebox.showinfo(
+                "CorridorKey models are ready",
+                "All required model files are already present in weights\\ and vfms\\.",
+                parent=self)
+            return
+        try:
+            free_gb = shutil.disk_usage(ROOT).free / (1024 ** 3)
+        except OSError:
+            free_gb = None
+        if free_gb is not None and free_gb < 8:
+            proceed = messagebox.askyesno(
+                "Low disk space",
+                f"Only {free_gb:.1f} GB is free on this drive. The complete model set needs several GB and may need extra temporary space.\n\nContinue anyway?",
+                parent=self)
+            if not proceed:
+                return
+        self._model_download_running = True
+        try:
+            self.b_model_brain_download.configure(text="Downloading…", state="disabled")
+        except Exception:
+            pass
+        self._append(
+            "[Model Setup] Downloading CorridorKey weights and foundation models into weights/ and vfms/. Keep CorridorKey open.",
+            tag="head")
+        threading.Thread(
+            target=self._model_download_worker,
+            args=(script,), daemon=True, name="CorridorKeyModelDownloader").start()
+
+    def _model_download_worker(self, script: Path) -> None:
+        """Run the repository downloader off the Tk thread and stream its log."""
+        command = [sys.executable, "-u", str(script), "--package_root", str(ROOT)]
+        try:
+            env = os.environ.copy()
+            env.pop("HF_HUB_OFFLINE", None)
+            env.pop("TRANSFORMERS_OFFLINE", None)
+            proc = subprocess.Popen(
+                command, cwd=str(ROOT), env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    if line:
+                        self.msgs.put(("line", f"[Model Download] {line}", "dim"))
+            code = proc.wait()
+            self.msgs.put(("model_download_finished", int(code)))
+        except Exception as exc:
+            self.msgs.put(("line", f"[Model Download] {type(exc).__name__}: {exc}", "err"))
+            self.msgs.put(("model_download_finished", -1))
+
+    def _handle_model_download_finished(self, code: int) -> None:
+        self._model_download_running = False
+        try:
+            self.b_model_brain_download.configure(text="Download Model", state="normal")
+        except Exception:
+            pass
+        missing = self._missing_model_assets()
+        if code == 0 and not missing:
+            self._append(
+                "[Model Setup] Download complete. All required model files are present in weights/ and vfms/.",
+                tag="ok")
+            messagebox.showinfo(
+                "CorridorKey models ready",
+                "The model files have been downloaded and saved in the project weights\\ and vfms\\ folders. Restart is not required.",
+                parent=self)
+        else:
+            details = "\n".join(missing[:8]) if missing else "The downloader returned a non-zero exit code."
+            self._append(
+                f"[Model Setup] Download did not complete (exit code {code}). Missing: {details}",
+                tag="err")
+            messagebox.showerror(
+                "Model download incomplete",
+                "CorridorKey could not verify every required model file. Check the Model Brain Process Events / Log panel and internet access.\n\n"
+                + details,
+                parent=self)
 
     def _build_photocraft_workspace(self, pg) -> None:
         """Build a dedicated host for PhotoCraft's real native image editor."""
