@@ -100,7 +100,7 @@ jobs:
           $marker = Join-Path $env:RUNNER_TEMP "corridorkey-portable-self-test.txt"
           if (Test-Path $marker) { Remove-Item $marker -Force }
           $env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER = $marker
-          & $exe --self-test
+          $process = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList "--self-test" -Wait -PassThru
           Remove-Item Env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER -ErrorAction SilentlyContinue
           if (-not (Test-Path $marker)) {
             throw "Single EXE did not write its embedded-payload self-test marker."
