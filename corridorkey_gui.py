@@ -8253,7 +8253,15 @@ class App(ctk.CTk):
                     win.withdraw()
                 except Exception:
                     pass
-                added = importer()
+                import_error = None
+                try:
+                    added = int(importer() or 0)
+                except Exception as exc:
+                    added = 0
+                    import_error = exc
+                    self._append(
+                        f"[Media] Guided import failed: {type(exc).__name__}: {exc}", tag="err")
+                    self._show_toast("Import failed. Check the Log for details.", "error")
                 try:
                     win.deiconify()
                     win.lift()
@@ -8275,8 +8283,12 @@ class App(ctk.CTk):
                 else:
                     primary_btn.configure(state="normal", text="Import files")
                     folder_btn.configure(state="normal")
-                    tip.configure(
-                        text="TIP  ·  No new clip was added. Try Import files or Import folder again, or skip the guide.")
+                    if import_error is not None:
+                        tip.configure(
+                            text="TIP  ·  The import did not complete. Check the Log for the error details, then try again.")
+                    else:
+                        tip.configure(
+                            text="TIP  ·  No new clip was added. Try Import files or Import folder again, or skip the guide.")
 
             route_to_page("Media", done=show_picker)
 
