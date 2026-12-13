@@ -84,7 +84,8 @@ jobs:
       - name: Build the single self-extracting EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "dist/CorridorKey;payload/CorridorKey" "corridorkey_portable_installer.py"
+          $payload = (Resolve-Path "dist/CorridorKey").Path
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "$payload;payload/CorridorKey" "corridorkey_portable_installer.py"
 
       - name: Verify embedded payload
         shell: pwsh
