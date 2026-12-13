@@ -44,7 +44,7 @@ if not exist "dist\CorridorKey\infer.py" goto :PAYLOAD_FAILED
 
 echo.
 echo [2/3] Bundling the entire portable folder into one self-extracting EXE...
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build\portable-single" --specpath "build\portable-single" --add-data "dist\CorridorKey;payload\CorridorKey" "corridorkey_portable_installer.py"
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build\portable-single" --specpath "build\portable-single" --add-data "%CD%\dist\CorridorKey;payload\CorridorKey" "corridorkey_portable_installer.py"
 if errorlevel 1 goto :FAIL
 if not exist "dist\CorridorKey_Portable.exe" goto :SINGLE_EXE_FAILED
 
