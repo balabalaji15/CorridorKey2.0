@@ -8,6 +8,7 @@ FFmpeg, or OpenColorIO to open.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -67,20 +68,38 @@ def install_engine_requirements(root: Path, runtime_dir: Path) -> None:
     ]
     filtered.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    if not run_step(
-        "Install CorridorKey render dependencies",
-        [sys.executable, "-m", "pip", "install", "--only-binary=numpy",
-         "-r", str(filtered)],
-        cwd=root,
-    ):
-        raise RuntimeError("The CorridorKey render requirements could not be installed.")
+    modules = (
+        "transformers", "timm", "safetensors", "huggingface_hub",
+        "einops", "scipy", "numpy", "cv2",
+    )
+    missing_modules = [
+        name for name in modules
+        if importlib.util.find_spec(name) is None
+    ]
+    if missing_modules:
+        print(
+            "[Dependencies] Missing engine modules: " + ", ".join(missing_modules),
+            flush=True,
+        )
+        if not run_step(
+            "Install CorridorKey render dependencies",
+            [sys.executable, "-m", "pip", "install", "--only-binary=numpy",
+             "-r", str(filtered)],
+            cwd=root,
+        ):
+            raise RuntimeError("The CorridorKey render requirements could not be installed.")
+    else:
+        print("[Dependencies] Render Python packages are already installed.", flush=True)
 
-    if not run_step(
-        "Install pinned utils3d dependency",
-        [sys.executable, "-m", "pip", "install", UTILS3D_ARCHIVE],
-        cwd=root,
-    ):
-        raise RuntimeError("The pinned utils3d dependency could not be installed.")
+    if importlib.util.find_spec("utils3d") is None:
+        if not run_step(
+            "Install pinned utils3d dependency",
+            [sys.executable, "-m", "pip", "install", UTILS3D_ARCHIVE],
+            cwd=root,
+        ):
+            raise RuntimeError("The pinned utils3d dependency could not be installed.")
+    else:
+        print("[Dependencies] Pinned utils3d dependency is already installed.", flush=True)
 
 
 def has_nvidia_driver() -> bool:
