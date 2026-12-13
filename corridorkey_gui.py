@@ -1508,49 +1508,6 @@ class WorkspaceDock(tk.Canvas):
             bounds.append((x1, x1 + item_w))
         return width, height, item_w, left, top, bottom, bounds
 
-    def _set_hover_targets(self):
-        """Compute a soft magnification field around the pointer."""
-        if self._pointer_x is None or not self._item_bounds:
-            self._hover_targets = [0.0] * len(self.items)
-            return
-        item_w = max(1.0, self._item_bounds[0][1] - self._item_bounds[0][0])
-        influence_radius = item_w * 1.55
-        targets = []
-        for x1, x2 in self._item_bounds:
-            center = (x1 + x2) / 2.0
-            proximity = max(0.0, 1.0 - abs(self._pointer_x - center) / influence_radius)
-            # Smoothstep softens the response for neighbouring icons.
-            targets.append(proximity * proximity * (3.0 - 2.0 * proximity))
-        self._hover_targets = targets
-
-    def _ensure_animation(self):
-        if self._animation_job is None:
-            try:
-                self._animation_job = self.after(self._animation_interval_ms, self._animate_hover)
-            except Exception:
-                self._animation_job = None
-
-    def _animate_hover(self):
-        self._animation_job = None
-        changed = False
-        moving = False
-        for i, target in enumerate(self._hover_targets):
-            current = self._hover_amounts[i]
-            delta = target - current
-            if abs(delta) <= self._settle_epsilon:
-                updated = target
-            else:
-                updated = current + delta * self._animation_ease
-                moving = True
-            if abs(updated - current) > 0.002:
-                changed = True
-            self._hover_amounts[i] = max(0.0, min(1.0, updated))
-        if changed:
-            self._draw()
-        if moving or any(abs(a - b) > self._settle_epsilon
-                         for a, b in zip(self._hover_amounts, self._hover_targets)):
-            self._ensure_animation()
-
     def _draw(self):
         try:
             if not self.winfo_exists():
@@ -1559,9 +1516,6 @@ class WorkspaceDock(tk.Canvas):
             width, height, item_w, left, top, bottom, bounds = self._geometry()
             self._item_bounds = bounds
             self.configure(bg=resolve(CARD))
-            if self._pointer_x is not None:
-                self._set_hover_targets()
-
             for i, (workspace, glyph, label) in enumerate(self.items):
                 x1, x2 = bounds[i]
                 selected = workspace == self._active
@@ -1595,9 +1549,6 @@ class WorkspaceDock(tk.Canvas):
 
     def _on_configure(self, _event=None):
         self._draw()
-        if self._pointer_x is not None:
-            self._set_hover_targets()
-            self._ensure_animation()
 
     def _index_at(self, x):
         for index, (x1, x2) in enumerate(self._item_bounds):
@@ -1606,20 +1557,21 @@ class WorkspaceDock(tk.Canvas):
         return None
 
     def _on_motion(self, event):
+        # A native-feeling dock should respond immediately, not animate/repaint
+        # every tile at 60 Hz while the pointer moves.
         self._pointer_x = float(event.x)
         index = self._index_at(event.x)
         if index != self._hover_index:
             self._hover_index = index
             self.configure(cursor="hand2" if index is not None else "arrow")
-        self._set_hover_targets()
-        self._ensure_animation()
+            self._draw()
 
     def _on_leave(self, _event=None):
         self._pointer_x = None
         self._hover_index = None
         self.configure(cursor="arrow")
-        self._set_hover_targets()
-        self._ensure_animation()
+        self._hover_amounts = [0.0] * len(self.items)
+        self._draw()
 
     def _on_click(self, event):
         index = self._index_at(event.x)
