@@ -11882,6 +11882,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         win.configure(fg_color=BG)
         win.transient(self)
         self._set_toplevel_icon(win)
+        self.after(25, lambda popup=win: self._animate_popup_open(popup))
         ctk.CTkLabel(win, text="OCIO COLOR MANAGEMENT", font=self.f_head,
                      text_color=SUBTLE).pack(anchor="w", padx=18, pady=(18, 6))
         ctk.CTkLabel(win, text=self._ocio_config_path, font=self.f_small,
@@ -17806,7 +17807,6 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         settings["v_out"] = dict(settings.get("v_out") or {})
         settings["v_adv"] = dict(settings.get("v_adv") or {})
         win = ctk.CTkToplevel(self)
-        win = ctk.CTkToplevel(self)
         self.after(25, lambda popup=win: self._animate_popup_open(popup))
         win.title(f"Clip Settings — {Path(item['clip']).name}")
         win.geometry("720x720")
@@ -18453,7 +18453,6 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             self.adv_win.focus()
             return
         win = ctk.CTkToplevel(self)
-        self.adv_win = win
         self.adv_win = win
         self.after(25, lambda popup=win: self._animate_popup_open(popup))
         win.title("CorridorKey \u2013 Advanced options")
