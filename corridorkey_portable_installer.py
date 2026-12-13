@@ -71,7 +71,17 @@ def missing_payload_files(payload: Path) -> list[str]:
 
 def self_test() -> int:
     payload = bundled_payload()
-    return 0 if payload.is_dir() and not missing_payload_files(payload) else 31
+    missing = missing_payload_files(payload) if payload.is_dir() else ["payload root missing"]
+    result = "OK" if not missing else "MISSING: " + "; ".join(missing)
+    marker = os.environ.get("CORRIDORKEY_PORTABLE_SELFTEST_MARKER", "").strip()
+    if marker:
+        try:
+            marker_path = Path(marker).expanduser()
+            marker_path.parent.mkdir(parents=True, exist_ok=True)
+            marker_path.write_text(result, encoding="utf-8")
+        except OSError:
+            return 32
+    return 0 if not missing else 31
 
 
 def user_data_path(folder: str) -> bool:
