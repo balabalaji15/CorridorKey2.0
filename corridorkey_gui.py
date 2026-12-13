@@ -13499,11 +13499,9 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             return
         missing = self._missing_model_assets()
         if not missing:
-            messagebox.showinfo(
-                "CorridorKey models are ready",
-                "All required model files are already present in weights\ and vfms\.",
-                parent=self)
-            return
+            self._append(
+                "[Model Setup] Model files are already present; checking render dependencies and verifying the local model set.",
+                tag="dim")
         try:
             free_gb = shutil.disk_usage(ROOT).free / (1024 ** 3)
         except OSError:
