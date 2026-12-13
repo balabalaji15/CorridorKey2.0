@@ -40,7 +40,7 @@ If dependencies or weights are already present, the setup helper skips those com
 
 ## Install / test
 
-1. Update from branch `v2.1-auto-setup-model-downloader`.
+1. Update from branch `v2.1.2-ui-first-manual-models`.
 2. Keep the existing project folders and files, including `corridorkey/`, `scripts/`, `weights/`, `vfms/`, `resources/`, `venv/` (when present), outputs and preferences.
 3. Run `CorridorKey_GUI.bat`.
 4. Confirm CorridorKey opens without model files or a working OpenColorIO DLL.
