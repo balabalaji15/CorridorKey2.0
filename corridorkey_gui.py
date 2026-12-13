@@ -9653,7 +9653,16 @@ class App(ctk.CTk):
 
     @staticmethod
     def _render_python_executable() -> str:
-        """Use console Python when the GUI was launched with pythonw.exe."""
+        """Return the project engine interpreter, separate from the frozen GUI runtime."""
+        if getattr(sys, "frozen", False):
+            candidates = (
+                ROOT / ".corridorkey_runtime" / "venv" / "Scripts" / "python.exe",
+                ROOT / ".corridorkey_runtime" / "venv" / "bin" / "python",
+            )
+            for candidate in candidates:
+                if candidate.is_file():
+                    return str(candidate)
+            return ""
         exe = Path(sys.executable)
         if exe.name.lower() == "pythonw.exe":
             sibling = exe.with_name("python.exe")
@@ -9699,6 +9708,16 @@ class App(ctk.CTk):
                 result["nvidia_smi_error"] = f"{type(exc).__name__}: {exc}"
         else:
             result["nvidia_smi_error"] = "nvidia-smi was not found; the NVIDIA driver may not be installed or available on PATH."
+
+        if not result["python"] or not Path(result["python"]).is_file():
+            result["engine_runtime_missing"] = True
+            result["torch_error"] = (
+                "The optional CorridorKey engine environment is not installed yet. "
+                "Open Settings > Model downloads > Download Models to prepare it."
+            )
+            result["ready"] = False
+            result["nvidia_detected"] = False
+            return result
 
         probe_code = r"""import json
 r = {"torch_installed": False, "torch_version": None, "torch_cuda_version": None,
@@ -9820,6 +9839,15 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if not bool(self.v_render_gpu.get()):
             self._pending_render_jobs = None
             self._append("[Render GPU] GPU rendering is OFF; skipping automatic CUDA package installation.", tag="dim")
+            return
+        if result.get("engine_runtime_missing"):
+            self._pending_render_jobs = None
+            messagebox.showwarning(
+                "Prepare CorridorKey AI engine",
+                "The EXE interface is ready, but its separate AI render environment has not been installed yet.\n\n"
+                "Open Settings > Model downloads > Download Models. This will install the local Python engine, render dependencies and model files.\n\n"
+                "The interface itself does not need these files to open.",
+                parent=self)
             return
         if not result.get("nvidia_detected"):
             self._pending_render_jobs = None
@@ -12614,7 +12642,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             while outdir.exists() or str(outdir) in taken:
                 n += 1
                 outdir = base.with_name(f"{base.name}_r{n}")
-        cmd = [sys.executable, "-u", str(ROOT / "infer.py"),
+        engine_python = self._render_python_executable()
+        cmd = [engine_python or sys.executable, "-u", str(ROOT / "infer.py"),
                "--input", str(clip), "--output_dir", str(outdir)]
         mode = str(value("v_mode"))
         hint = str(value("v_hint") or "").strip().strip('"')
@@ -12796,6 +12825,15 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         self._start_jobs(jobs)
 
     def _start_jobs(self, jobs: list) -> None:
+        if getattr(sys, "frozen", False):
+            engine_python = self._render_python_executable()
+            if not engine_python or not Path(engine_python).is_file():
+                messagebox.showwarning(
+                    "Prepare CorridorKey AI engine",
+                    "The CorridorKey EXE is installed, but the AI render environment has not been prepared yet.\n\n"
+                    "Open Settings > Model downloads > Download Models before starting a render.",
+                    parent=self)
+                return
         # The shipped inference backend explicitly requires torch.cuda.is_available().
         # Never mask CUDA and let a long render fail later with a misleading runtime error.
         if not bool(self.v_render_gpu.get()):
@@ -13489,12 +13527,14 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 "Stop the active render before preparing or downloading model files.",
                 parent=self)
             return
+        frozen_setup = ROOT / "CorridorKeySetup.exe"
         script = ROOT / "scripts" / "setup_and_download_models.py"
-        if not script.is_file():
+        setup_target = frozen_setup if getattr(sys, "frozen", False) else script
+        if not setup_target.is_file():
             messagebox.showerror(
                 "Model setup helper not found",
-                "The project is missing scripts\setup_and_download_models.py.\n\n"
-                "Update the scripts folder from the CorridorKey 2.1.2 branch, then try again.",
+                "CorridorKeySetup.exe or scripts\\setup_and_download_models.py is missing.\\n\\n"
+                "Repair the CorridorKey installation from the complete EXE distribution.",
                 parent=self)
             return
         missing = self._missing_model_assets()
@@ -13527,11 +13567,14 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             tag="head")
         threading.Thread(
             target=self._model_download_worker,
-            args=(script,), daemon=True, name="CorridorKeyModelDownloader").start()
+            args=(setup_target,), daemon=True, name="CorridorKeyModelDownloader").start()
 
     def _model_download_worker(self, script: Path) -> None:
         """Run the opt-in model/runtime setup off the Tk thread and stream its log."""
-        command = [sys.executable, "-u", str(script), "--package_root", str(ROOT)]
+        if getattr(sys, "frozen", False):
+            command = [str(script), "--package_root", str(ROOT)]
+        else:
+            command = [sys.executable, "-u", str(script), "--package_root", str(ROOT)]
         try:
             env = os.environ.copy()
             env.pop("HF_HUB_OFFLINE", None)
