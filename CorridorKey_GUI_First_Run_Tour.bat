@@ -24,7 +24,7 @@ if not exist "%RUNTIME%" mkdir "%RUNTIME%"
 
 REM 1. Reuse a working existing project venv when possible.
 if exist "%ROOT%venv\Scripts\python.exe" (
-    "%ROOT%venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+    "%ROOT%venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)" >nul 2>&1
     if not errorlevel 1 (
         set "PYTHON_EXE=%ROOT%venv\Scripts\python.exe"
         echo [1/5] Using the existing project venv.
@@ -51,32 +51,45 @@ if not defined PYTHON_EXE (
 if not defined PYTHON_EXE if not defined BASE_PYTHON (
     where py >nul 2>&1
     if not errorlevel 1 (
-        py -3.13 -c "import sys" >nul 2>&1
+        py -3.12 -c "import sys" >nul 2>&1
         if not errorlevel 1 (
             set "BASE_PYTHON=py"
-            set "BASE_ARGS=-3.13"
+            set "BASE_ARGS=-3.12"
+        ) else (
+            py -3.11 -c "import sys" >nul 2>&1
+            if not errorlevel 1 (
+                set "BASE_PYTHON=py"
+                set "BASE_ARGS=-3.11"
+            ) else (
+                py -3.10 -c "import sys" >nul 2>&1
+                if not errorlevel 1 (
+                    set "BASE_PYTHON=py"
+                    set "BASE_ARGS=-3.10"
+                )
+            )
         )
     )
 )
 
-REM 4. Install a project-local Python 3.13 if Windows has no compatible Python.
+REM 4. Install a project-local Python 3.12 if Windows has no compatible Python.
 if not defined PYTHON_EXE if not defined BASE_PYTHON (
-    echo [1/5] Python 3.10-3.13 was not found. Downloading official Python 3.13.17...
-    if not exist "%RUNTIME%\python" mkdir "%RUNTIME%\python"
-    if not exist "%RUNTIME%\python-3.13.17-amd64.exe" (
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe' -OutFile '%RUNTIME%\python-3.13.17-amd64.exe'"
+    echo [1/5] Python 3.10-3.12 was not found. Downloading official Python 3.12.10...
+    if not exist "%RUNTIME%\python312" mkdir "%RUNTIME%\python312"
+    if not exist "%RUNTIME%\python-3.12.10-amd64.exe" (
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile '%RUNTIME%\python-3.12.10-amd64.exe'"
         if errorlevel 1 goto :PYTHON_DOWNLOAD_FAILED
     )
-    "%RUNTIME%\python-3.13.17-amd64.exe" /quiet InstallAllUsers=0 TargetDir="%RUNTIME%\python" Include_exe=1 Include_pip=1 Include_tcltk=1 Include_test=0 Include_launcher=0 PrependPath=0 AppendPath=0 Shortcuts=0
+    "%RUNTIME%\python-3.12.10-amd64.exe" /quiet InstallAllUsers=0 TargetDir="%RUNTIME%\python312" Include_exe=1 Include_pip=1 Include_tcltk=1 Include_test=0 Include_launcher=0 PrependPath=0 AppendPath=0 Shortcuts=0
     if errorlevel 1 goto :PYTHON_INSTALL_FAILED
-    if not exist "%RUNTIME%\python\python.exe" goto :PYTHON_INSTALL_FAILED
-    set "BASE_PYTHON=%RUNTIME%\python\python.exe"
+    if not exist "%RUNTIME%\python312\python.exe" goto :PYTHON_INSTALL_FAILED
+    set "BASE_PYTHON=%RUNTIME%\python312\python.exe"
 )
 
 REM 5. Create a local venv only when no valid one was found.
 if not defined PYTHON_EXE (
     echo Creating CorridorKey project environment...
     if not defined BASE_PYTHON goto :PYTHON_NOT_FOUND
+    if exist "%RUNTIME%\venv" rmdir /s /q "%RUNTIME%\venv"
     "%BASE_PYTHON%" %BASE_ARGS% -m venv "%RUNTIME%\venv"
     if errorlevel 1 goto :VENV_FAILED
     set "PYTHON_EXE=%RUNTIME%\venv\Scripts\python.exe"
@@ -93,7 +106,7 @@ echo.
 echo [2/5] Checking CorridorKey Python packages...
 set "NEED_SETUP=1"
 set "SETUP_PYTHON="
-if exist "%RUNTIME%\setup-v2.done" (
+if exist "%RUNTIME%\setup-v3.done" (
     for /f "usebackq delims=" %%P in ("%RUNTIME%\setup-v2.done") do set "SETUP_PYTHON=%%P"
     if /I "%SETUP_PYTHON%"=="%PYTHON_EXE%" (
         "%PYTHON_EXE%" -c "import customtkinter, tkinterdnd2, PyOpenColorIO, numpy, cv2, transformers, timm, safetensors, huggingface_hub, einops, scipy, PIL, tqdm, utils3d" >nul 2>&1
@@ -109,10 +122,12 @@ if "%NEED_SETUP%"=="1" (
     REM Exclude the pinned VCS row; install that exact GitHub commit archive below.
     if exist "%ROOT%requirements.txt" (
         findstr /V /I /C:"utils3d @" "%ROOT%requirements.txt" > "%RUNTIME%\requirements_no_vcs.txt"
-        "%PYTHON_EXE%" -m pip install -r "%RUNTIME%\requirements_no_vcs.txt"
+        "%PYTHON_EXE%" -m pip install --only-binary=numpy "numpy==1.26.4"
+        if errorlevel 1 goto :DEPENDENCIES_FAILED
+        "%PYTHON_EXE%" -m pip install --only-binary=numpy -r "%RUNTIME%\requirements_no_vcs.txt"
         if errorlevel 1 goto :DEPENDENCIES_FAILED
     ) else (
-        "%PYTHON_EXE%" -m pip install "numpy>=1.26,<2" "opencv-python>=4.11" "transformers>=4.57,<5" "timm>=1.0" "safetensors>=0.6" "huggingface-hub>=0.36" "einops>=0.8" "scipy>=1.16" "pillow>=11" "tqdm>=4.67"
+        "%PYTHON_EXE%" -m pip install --only-binary=numpy "numpy==1.26.4" "opencv-python>=4.11" "transformers>=4.57,<5" "timm>=1.0" "safetensors>=0.6" "huggingface-hub>=0.36" "einops>=0.8" "scipy>=1.16" "pillow>=11" "tqdm>=4.67"
         if errorlevel 1 goto :DEPENDENCIES_FAILED
     )
 
@@ -200,7 +215,7 @@ goto :FAIL
 echo ERROR: The local Python installer did not complete.
 goto :FAIL
 :PYTHON_NOT_FOUND
-echo ERROR: No compatible Python 3.10-3.13 interpreter is available.
+echo ERROR: No compatible Python 3.10-3.12 interpreter is available.
 goto :FAIL
 :VENV_FAILED
 echo ERROR: Could not create the project virtual environment.
