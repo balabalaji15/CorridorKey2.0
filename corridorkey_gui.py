@@ -8188,6 +8188,12 @@ class App(ctk.CTk):
             fg_color="transparent", hover_color=FIELD, text_color=SUBTLE,
             command=self._finish_feature_tour)
         skip_btn.grid(row=0, column=1, padx=4)
+        folder_btn = ctk.CTkButton(
+            footer, text="Import folder", width=126, height=36,
+            fg_color=FIELD, hover_color=SEP, text_color=TEXT,
+            command=lambda: import_with_picker(self._media_import_folder))
+        folder_btn.grid(row=0, column=2, sticky="e", padx=(0, 8))
+        folder_btn.grid_remove()
         primary_btn = ctk.CTkButton(
             footer, text="Start guide", width=180, height=38,
             fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT,
@@ -8237,8 +8243,9 @@ class App(ctk.CTk):
 
             self.after(280, focus_downloads)
 
-        def import_footage() -> None:
+        def import_with_picker(importer) -> None:
             primary_btn.configure(state="disabled", text="Opening Media…")
+            folder_btn.configure(state="disabled")
 
             def show_picker():
                 before = {item.get("nkey") for item in (getattr(self, "media", []) or [])}
@@ -8246,7 +8253,7 @@ class App(ctk.CTk):
                     win.withdraw()
                 except Exception:
                     pass
-                added = self._media_import_files()
+                added = importer()
                 try:
                     win.deiconify()
                     win.lift()
@@ -8266,9 +8273,10 @@ class App(ctk.CTk):
                         self._show_toast(f"Footage imported, but Setup could not open: {exc}", "error")
                     show_step(2)
                 else:
-                    primary_btn.configure(state="normal", text="Import footage")
+                    primary_btn.configure(state="normal", text="Import files")
+                    folder_btn.configure(state="normal")
                     tip.configure(
-                        text="TIP  ·  No new clip was added. The guide is still here; try again or skip the guide.")
+                        text="TIP  ·  No new clip was added. Try Import files or Import folder again, or skip the guide.")
 
             route_to_page("Media", done=show_picker)
 
@@ -8277,7 +8285,7 @@ class App(ctk.CTk):
             if index == 0:
                 show_step(1)
             elif index == 1:
-                import_footage()
+                import_with_picker(self._media_import_files)
             elif index == 2:
                 show_step(3)
             elif index == 3:
@@ -8313,18 +8321,24 @@ class App(ctk.CTk):
             tip.configure(text="TIP  ·  " + step["tip"])
             back_btn.configure(state="normal" if index > 0 else "disabled")
             labels = (
-                "Start guide", "Import footage", "Check GPU", "Continue",
+                "Start guide", "Import files", "Check GPU", "Continue",
                 "Open model downloads" if not state["model_settings_opened"] else "Continue",
                 "Finish & open Setup",
             )
             primary_btn.configure(text=labels[index], state="normal")
             if index == 1:
+                folder_btn.grid()
                 primary_btn.configure(state="disabled", text="Opening Media…")
-                route_to_page(
-                    "Media",
-                    done=lambda: primary_btn.configure(
-                        state="normal", text="Import footage"))
-            elif index == 2:
+                folder_btn.configure(state="disabled")
+
+                def media_ready():
+                    primary_btn.configure(state="normal", text="Import files")
+                    folder_btn.configure(state="normal")
+
+                route_to_page("Media", done=media_ready)
+            else:
+                folder_btn.grid_remove()
+            if index == 2:
                 route_to_page("Setup")
             elif index == 3:
                 route_to_page("CPU/GPU")
