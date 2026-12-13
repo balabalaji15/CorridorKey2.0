@@ -13493,7 +13493,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if not script.is_file():
             messagebox.showerror(
                 "Model setup helper not found",
-                "The project is missing scripts\\setup_and_download_models.py.\\n\\n"
+                "The project is missing scripts\setup_and_download_models.py.\n\n"
                 "Update the scripts folder from the CorridorKey 2.1.2 branch, then try again.",
                 parent=self)
             return
@@ -13501,7 +13501,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if not missing:
             messagebox.showinfo(
                 "CorridorKey models are ready",
-                "All required model files are already present in weights\\ and vfms\\.",
+                "All required model files are already present in weights\ and vfms\.",
                 parent=self)
             return
         try:
@@ -13511,7 +13511,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if free_gb is not None and free_gb < 8:
             proceed = messagebox.askyesno(
                 "Low disk space",
-                f"Only {free_gb:.1f} GB is free on this drive. The complete model set needs several GB and may need extra temporary space.\\n\\nContinue anyway?",
+                f"Only {free_gb:.1f} GB is free on this drive. The complete model set needs several GB and may need extra temporary space.\n\nContinue anyway?",
                 parent=self)
             if not proceed:
                 return
@@ -13545,7 +13545,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             if proc.stdout is not None:
                 for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\\r\\n")
+                    line = raw_line.rstrip("\r\n")
                     if line:
                         self.msgs.put(("line", f"[Model Setup] {line}", "dim"))
             code = proc.wait()
@@ -13574,7 +13574,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 tag="ok")
             messagebox.showinfo(
                 "CorridorKey models ready",
-                "The model files are saved in the project weights\\ and vfms\\ folders. Restart is not required.",
+                "The model files are saved in the project weights\ and vfms\ folders. Restart is not required.",
                 parent=self)
         else:
             try:
@@ -13583,13 +13583,13 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                         text="Setup or download did not finish. See the Log panel for details.")
             except Exception:
                 pass
-            details = "\\n".join(missing[:8]) if missing else "The setup helper returned a non-zero exit code."
+            details = "\n".join(missing[:8]) if missing else "The setup helper returned a non-zero exit code."
             self._append(
                 f"[Model Setup] Setup/download did not complete (exit code {code}). Missing: {details}",
                 tag="err")
             messagebox.showerror(
                 "Model setup incomplete",
-                "CorridorKey could not complete model setup. Check the Log panel and internet access.\\n\\n"
+                "CorridorKey could not complete model setup. Check the Log panel and internet access.\n\n"
                 + details,
                 parent=self)
 
