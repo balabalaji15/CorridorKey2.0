@@ -106,13 +106,13 @@ REM 5. Install only the Python packages required to display the GUI.
 echo.
 echo [2/3] Checking essential desktop UI packages...
 set "NEED_UI_SETUP=1"
-set "SETUP_PYTHON="
+set "SETUP_MATCH=0"
 if exist "%RUNTIME%\setup-ui-v1.done" (
-    for /f "usebackq delims=" %%P in ("%RUNTIME%\setup-ui-v1.done") do set "SETUP_PYTHON=%%P"
-    if /I "%SETUP_PYTHON%"=="%PYTHON_EXE%" (
-        "%PYTHON_EXE%" -c "import customtkinter; from PIL import Image, ImageTk" >nul 2>&1
-        if not errorlevel 1 set "NEED_UI_SETUP=0"
-    )
+    for /f "usebackq delims=" %%P in ("%RUNTIME%\setup-ui-v1.done") do if /I "%%P"=="%PYTHON_EXE%" set "SETUP_MATCH=1"
+)
+if "%SETUP_MATCH%"=="1" (
+    "%PYTHON_EXE%" -c "import customtkinter; from PIL import Image, ImageTk" >nul 2>&1
+    if not errorlevel 1 set "NEED_UI_SETUP=0"
 )
 
 if "%NEED_UI_SETUP%"=="1" (
