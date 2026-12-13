@@ -1,26 +1,27 @@
-# CorridorKey 2.1 — Automatic First-Run Setup + Model Download
+# CorridorKey 2.1.2 — UI-first startup and opt-in model setup
 
-## What changed
+## The startup behavior has changed
 
-The old launcher only searched for an existing Python interpreter. If it could not find `venv\\Scripts\\python.exe`, `python`, or `py -3`, it printed `Python 3 was not found` and stopped before installing anything.
+The screenshot's earlier failure showed that OpenColorIO could be installed as a Python package but still fail to load its native Windows DLL. OpenColorIO is optional in the desktop GUI and must not prevent the interface from opening.
 
-This branch replaces that stop with a first-run setup:
+The launcher has therefore been changed to:
 
-- Reuses an existing compatible project virtual environment.
-- Otherwise reuses the local `.corridorkey_runtime\\venv`.
-- Otherwise uses compatible system Python 3.10–3.12.
-- If no compatible Python exists, downloads the official Python 3.12.10 Windows x64 installer from python.org and installs it inside the project folder. It does not modify system PATH or require an administrator-wide installation.
-- Creates a project-local virtual environment and installs the repository Python requirements plus the GUI dependencies.
-- Installs the pinned `utils3d` commit from its immutable GitHub archive, so Git for Windows is not required.
-- Detects an NVIDIA driver and installs the project's tested `torch==2.9.1` + `torchvision==0.24.1` CUDA 12.8 wheels when CUDA PyTorch is missing.
-- Attempts a portable FFmpeg install when `ffmpeg.exe` is missing.
-- Saves a setup marker so the full dependency installation is not repeated on every launch. If the environment becomes damaged, delete `.corridorkey_runtime\\setup-v2.done` and launch again to repair it.
+1. Reuse a compatible Python 3.10–3.12 environment, or install Python 3.12.10 locally inside the project if needed.
+2. Install only the essential desktop UI packages: CustomTkinter and Pillow.
+3. Try NumPy/OpenCV preview support and TkinterDnD2 as optional add-ons. Failure to install these optional packages is logged as a warning and does not stop the UI.
+4. Never import or require PyOpenColorIO during launcher preflight. The GUI already handles a missing/unloadable OpenColorIO binding as an optional color-management state.
+5. Skip model weights, Transformers, timm, PyTorch/CUDA and FFmpeg during startup.
+6. Open `corridorkey_gui.py` once the essential desktop UI imports pass.
 
-## In-app model downloader
+The launcher does not run a model-missing prompt. The interface opens normally even when the model folders are empty.
 
-Queue Studio → **Model Brain** now contains a **Download Model** button. When the required assets are missing, opening Model Brain offers to download them. You can also click the button later to resume or repair the download.
+## Where model installation lives
 
-The downloader uses the repository's existing `scripts/download_weights.py` and saves to the folders already required by `corridorkey.runtime.RuntimePaths`:
+Open **Settings → Model downloads → Download Models** when you are ready to use AI rendering.
+
+This explicit action runs `scripts/setup_and_download_models.py`. It prepares the heavier Python runtime dependencies, installs the repository-pinned utils3d dependency, checks for an NVIDIA driver, installs the tested CUDA 12.8 PyTorch wheels only when an NVIDIA driver is found and CUDA PyTorch is not already available, attempts a project-local FFmpeg setup, then runs the repository's existing `scripts/download_weights.py`.
+
+Model assets remain in the paths expected by the engine:
 
 - `weights/corridorkey_v2.safetensors`
 - `weights/foundation_stats.safetensors`
@@ -28,23 +29,23 @@ The downloader uses the repository's existing `scripts/download_weights.py` and 
 - `vfms/moge/model.pt`
 - `vfms/rvm/pretrain_rvm_small16_256_204031069.npz`
 
-Downloads run in the background, stream messages to the app log, and do not overwrite your outputs, preferences or preview cache. Stop any active render before starting a model download.
+If dependencies or weights are already present, the setup helper skips those completed parts where it can and the Hugging Face downloader reuses existing files. The process runs in a background thread and streams progress into the app log.
 
-## Install / test this branch
+## Important hardware and optional components
 
-1. Download or check out the branch `v2.1-auto-setup-model-downloader`.
-2. Keep the existing repository files and model downloader script.
-3. Run `CorridorKey_GUI.bat` (or `CorridorKey_GUI_First_Run_Tour.bat`).
-4. Open Queue Studio → Model Brain and choose **Download Model** if assets are missing.
+- The CorridorKey AI video inference engine requires a supported NVIDIA CUDA GPU and a working NVIDIA driver. Downloading model files does not make a non-NVIDIA GPU compatible.
+- If no NVIDIA driver is found, the helper can still prepare Python packages and download model assets. Its log reports that AI inference remains unavailable until compatible NVIDIA hardware/driver is present.
+- FFmpeg is not downloaded during startup. The opt-in Settings workflow attempts to install a portable FFmpeg build under `.corridorkey_runtime/ffmpeg/bin`; if that step fails, install FFmpeg separately and add it to PATH.
+- OpenColorIO is optional for opening the application. If its native DLL cannot load, the rest of the UI should still open; OCIO color transforms will remain unavailable until the native runtime is repaired.
 
-## Hardware, network and storage
+## Install / test
 
-- First-run dependency setup and model downloads require internet access.
-- The complete model set is several GB. Keep at least 8 GB free before starting.
-- This CorridorKey engine's AI video inference requires a supported NVIDIA CUDA GPU and working NVIDIA driver. Python packages cannot install a missing Windows graphics driver or make a non-NVIDIA GPU compatible.
-- The automatic Python fallback targets Windows x64 and Python 3.12.10. Existing compatible Python 3.10–3.12 environments are reused. Python 3.13 is deliberately excluded because this repository pins NumPy below 2.0 and NumPy 1.26.4 does not provide the compatible Windows/Python 3.13 wheel required by this setup. The installer pins NumPy 1.26.4 and uses `--only-binary=numpy`, so it fails cleanly rather than trying to compile NumPy with a missing Visual Studio C/C++ toolchain.
-- If the portable FFmpeg download is blocked, install FFmpeg separately and add its `bin` folder to PATH.
+1. Update from branch `v2.1-auto-setup-model-downloader`.
+2. Keep the existing project folders and files, including `corridorkey/`, `scripts/`, `weights/`, `vfms/`, `resources/`, `venv/` (when present), outputs and preferences.
+3. Run `CorridorKey_GUI.bat`.
+4. Confirm CorridorKey opens without model files or a working OpenColorIO DLL.
+5. Open Settings and click **Download Models** only when you want to prepare AI rendering.
 
 ## Validation scope
 
-The updated GUI and downloader workflow were syntax-checked, and the launcher's setup logic was statically reviewed. The Windows Python installer, multi-GB model downloads, real NVIDIA CUDA probe and full Windows GUI/render workflow still need to be exercised on the target Windows computer.
+The modified GUI and helper were checked for expected code paths and the launchers were reviewed statically. The native Windows app, optional OpenColorIO DLL fallback, model downloads, FFmpeg setup and actual NVIDIA GPU render still require testing on the target Windows machine.
