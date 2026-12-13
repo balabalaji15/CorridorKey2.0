@@ -1414,7 +1414,9 @@ class IOSSegmented(ctk.CTkLabel):
         w = max(event.widget.winfo_width(), 1)
         idx = min(max(int(event.x / w * len(self.values)), 0), len(self.values) - 1)
         if idx != self._idx:
-            self._move_to(idx)
+            # Page changes should be immediate and predictable. The previous
+            # 15 ms image animation competed with preview/layout work on click.
+            self._move_to(idx, animate=False)
             if self._cmd:
                 self._cmd(self.values[idx])
 
@@ -4603,11 +4605,30 @@ class App(ctk.CTk):
         if self.v_input.get().strip():
             self.after(220, self._restore_preview_on_startup)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Map>", self._on_main_window_map, add="+")
         # The first-run tour opens only after the launcher checks and application
         # startup have completed. Its completion state is stored in preferences.
         self.after(1400, self._show_first_run_tour_if_needed)
 
     # ------------------------------------------------------------ window bits
+    def _on_main_window_map(self, event=None) -> None:
+        """Resume visible-only UI work after Windows restores the main window."""
+        if event is not None and getattr(event, "widget", self) is not self:
+            return
+        if getattr(self, "_closing", False):
+            return
+        try:
+            if self.state() == "iconic":
+                return
+        except Exception:
+            pass
+        if (getattr(self, "_active_workspace_layout", "") == "Queue Studio"
+                and getattr(self, "_left_page", "") == "Model Brain"):
+            self.after_idle(self._model_brain_start_animation)
+        elif getattr(self, "_left_page", "") == "Media":
+            # Refit once after the window is mapped; do not request/decode a new frame.
+            self.after_idle(self._media_preview_resized)
+
     def _scale(self) -> float:
         try:
             return float(ctk.ScalingTracker.get_window_scaling(self))
@@ -9517,67 +9538,13 @@ class App(ctk.CTk):
 
     def _show_workspace_transition_cover(self, outgoing_workspace: str,
                                          incoming_workspace: str) -> bool:
-        """Cover the rebuild with a cached workspace frame; no widget slides or moves."""
+        """Avoid screenshot-based transitions; let the native window redraw normally.
+
+        Capturing the full window with ImageGrab and forcing update() here caused
+        visible stalls/flicker on some Windows systems before the workspace rebuild.
+        """
         self._cancel_workspace_transition()
-        try:
-            self.update_idletasks()
-            x, y = int(self.winfo_rootx()), int(self.winfo_rooty())
-            width, height = int(self.winfo_width()), int(self.winfo_height())
-            if width < 240 or height < 180 or not self.winfo_viewable():
-                return False
-            from PIL import ImageGrab
-            live_frame = ImageGrab.grab(bbox=(x, y, x + width, y + height)).convert("RGB")
-            if live_frame.size != (width, height):
-                _resampling = getattr(Image, "Resampling", Image)
-                live_frame = live_frame.resize((width, height), getattr(_resampling, "LANCZOS", 1))
-
-            # Cache the last live appearance of the workspace being left. The
-            # incoming workspace's previous frame can be used as the transition
-            # cover; it is revealed only briefly before the freshly rebuilt UI.
-            try:
-                cache_buffer = io.BytesIO()
-                live_frame.save(cache_buffer, format="JPEG", quality=78, optimize=False)
-                self._workspace_snapshot_cache[outgoing_workspace] = cache_buffer.getvalue()
-                while len(self._workspace_snapshot_cache) > 4:
-                    self._workspace_snapshot_cache.pop(next(iter(self._workspace_snapshot_cache)))
-            except Exception:
-                pass
-            cover = live_frame
-            cached = self._workspace_snapshot_cache.get(incoming_workspace)
-            if cached:
-                try:
-                    from PIL import Image
-                    with Image.open(io.BytesIO(cached)) as cached_image:
-                        cover = cached_image.convert("RGB")
-                        if cover.size != (width, height):
-                            _resampling = getattr(Image, "Resampling", Image)
-                            cover = cover.resize((width, height), getattr(_resampling, "LANCZOS", 1))
-                except Exception:
-                    cover = live_frame
-
-            photo = ImageTk.PhotoImage(cover, master=self)
-            overlay = tk.Toplevel(self)
-            overlay.withdraw()
-            overlay.overrideredirect(True)
-            overlay.geometry(f"{width}x{height}+{x}+{y}")
-            overlay.attributes("-topmost", True)
-            overlay.attributes("-alpha", self._workspace_transition_base_alpha)
-            image_label = tk.Label(overlay, image=photo, bd=0, highlightthickness=0,
-                                   bg=resolve(BG))
-            image_label.image = photo
-            image_label.pack(fill="both", expand=True)
-            self._workspace_transition_overlay = overlay
-            self._workspace_transition_photo = photo
-            self._workspace_transition_started = time.perf_counter()
-            overlay.deiconify()
-            overlay.lift()
-            # Flush the cover before the synchronous widget tree rebuild begins.
-            overlay.update_idletasks()
-            self.update()
-            return True
-        except Exception:
-            self._cancel_workspace_transition()
-            return False
+        return False
 
     def _workspace_transition_tick(self) -> None:
         """Ease the cached frame away over 120 ms to reveal the new workspace."""
@@ -9738,7 +9705,7 @@ class App(ctk.CTk):
                     dock.set_active(self._current_workspace_name(), animate=False)
             except Exception:
                 pass
-            self._start_workspace_transition_reveal()
+            self._cancel_workspace_transition()
 
     def _on_workspace_layout_changed(self, layout_name: str):
         """Backward-compatible callback; workspace changes are immediate and in-process."""
@@ -13502,6 +13469,17 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             photocraft_enabled=bool(getattr(self, "_photocraft_workspace_enabled", False)))
         if label not in visible_pages:
             return
+        # Re-selecting the active page must not restart preview work or relayout
+        # an already visible workspace. This is important on slower Windows GPUs.
+        if label == getattr(self, "_left_page", None):
+            try:
+                selected_item = next(
+                    item for item in self.seg_left.values
+                    if str(item) == label or str(item).endswith(" " + label))
+                self.seg_left.set(selected_item, animate=False)
+            except (AttributeError, StopIteration, ValueError):
+                pass
+            return
         self._left_page = label
         try:
             _active_ws = self._current_workspace_name()
@@ -13519,7 +13497,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             selected_item = next(
                 item for item in self.seg_left.values
                 if str(item) == label or str(item).endswith(" " + label))
-            self.seg_left.set(selected_item, animate=True)
+            self.seg_left.set(selected_item, animate=False)
         except (AttributeError, StopIteration, ValueError):
             pass
 
@@ -13544,10 +13522,9 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 if label == "Media":
                     if getattr(self, "_active_workspace_layout", "") == "Queue Studio":
                         self.after(250, self._register_queue_studio_drop_targets)
-                    if getattr(self, "pv_tab", "Input") != "Input":
-                        self._on_pv_tab("Input")
-                    else:
-                        self.after_idle(self._media_preview_sync)
+                    # Keep the current preview source and decoded frame. Re-entering
+                    # Media should only refit the existing image to its viewport.
+                    self.after_idle(self._media_preview_sync)
                     self.after_idle(self._omnitrix_refresh_neighbor_thumbnails)
                 else:
                     self.after_idle(lambda: self._model_brain_refresh(force=True))
@@ -15633,6 +15610,11 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 or getattr(self, "_active_workspace_layout", "") != "Queue Studio"):
             return
         try:
+            if self.state() == "iconic":
+                return
+        except Exception:
+            pass
+        try:
             self.model_brain_anim_phase = (float(getattr(self, "model_brain_anim_phase", 0.0)) + 0.035) % 1.0
             self._model_brain_draw_graph()
             self.model_brain_anim_job = self.after(85, self._model_brain_animation_tick)
@@ -16833,7 +16815,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             self._media_preview_refit_job = None
 
     def _media_preview_sync(self) -> None:
-        """Fit the currently decoded input frame into the dedicated Media preview."""
+        """Fit the current decoded frame without recreating an unchanged preview."""
         label = getattr(self, "media_preview_label", None)
         area = getattr(self, "media_preview_area", None)
         if label is None or area is None:
@@ -16843,6 +16825,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 return
             self._media_preview_refit_job = None
             if not self.v_preview_on.get():
+                self._media_preview_render_key = None
                 label.configure(image=self.blank, text="Preview disabled")
                 self.media_preview_info.configure(text="")
                 self.media_preview_format.configure(text="")
@@ -16851,20 +16834,35 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 return
             source = self.pv_base
             if source is None:
+                self._media_preview_render_key = None
                 label.configure(image=self.blank, text="Choose a clip to see a preview")
                 self.media_preview_info.configure(text="")
                 self.media_preview_format.configure(text="")
                 self.media_preview_frame.configure(text="")
                 self.media_preview_slider.configure(state="disabled")
                 return
+
             width = max(int(area.winfo_width()) - 22, 80)
             height = max(int(area.winfo_height()) - 22, 80)
-            display = self._flat(source.convert("RGBA"))
-            fitted = ImageOps.contain(display, (width, height), method=Image.LANCZOS)
-            photo = ctk.CTkImage(light_image=fitted, dark_image=fitted,
-                                 size=(max(fitted.width, 1), max(fitted.height, 1)))
-            self._media_preview_ctk_image = photo
-            label.configure(image=photo, text="")
+            background = str(self.v_preview_background.get())
+            custom_background = (
+                str(self.v_preview_bg_image.get())
+                if background == "Custom image" and hasattr(self, "v_preview_bg_image") else ""
+            )
+            render_key = (id(source), source.size, width, height, background, custom_background)
+            # A workspace rebuild creates a new label, so include the widget identity
+            # in the cache check while retaining the decoded PIL frame across switches.
+            label_changed = getattr(self, "_media_preview_rendered_label", None) is not label
+            if label_changed or render_key != getattr(self, "_media_preview_render_key", None):
+                display = self._flat(source.convert("RGBA"))
+                fitted = ImageOps.contain(display, (width, height), method=Image.LANCZOS)
+                photo = ctk.CTkImage(
+                    light_image=fitted, dark_image=fitted,
+                    size=(max(fitted.width, 1), max(fitted.height, 1)))
+                self._media_preview_ctk_image = photo
+                label.configure(image=photo, text="")
+                self._media_preview_render_key = render_key
+                self._media_preview_rendered_label = label
 
             source_path = self._pv_input_path()
             self.media_preview_info.configure(
