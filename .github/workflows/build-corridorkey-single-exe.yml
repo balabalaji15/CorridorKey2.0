@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - v2.3-portable-single-exe
+      - v2.4-guided-ui-polish
     paths:
       - "CorridorKey.spec"
       - "requirements-exe-build.txt"
@@ -43,6 +44,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-exe-build.txt
 
+      - name: Generate the shared application icon
+        shell: pwsh
+        run: |
+          python scripts/generate_app_icon.py
+
       - name: Validate Python source
         shell: pwsh
         run: |
@@ -66,6 +72,7 @@ jobs:
             "$root/scripts/download_weights.py",
             "$root/scripts/setup_and_download_models.py",
             "$root/corridorkey/runtime.py",
+            "$root/resources/corridorkey.ico",
             "$root/weights/.gitkeep",
             "$root/vfms/cradio/.gitkeep",
             "$root/vfms/moge/.gitkeep",
@@ -85,7 +92,7 @@ jobs:
         shell: pwsh
         run: |
           $payload = (Resolve-Path "dist/CorridorKey").Path
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "$payload;payload/CorridorKey" "corridorkey_portable_installer.py"
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "$payload;payload/CorridorKey" --icon "resources/corridorkey.ico" "corridorkey_portable_installer.py"
 
       - name: Verify embedded payload
         shell: pwsh
@@ -114,13 +121,13 @@ jobs:
       - name: Create ZIP containing one EXE only
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/CorridorKey_Portable.exe" -DestinationPath "CorridorKey-2.3-Portable-Single-EXE.zip" -CompressionLevel Optimal
-          python -c "import zipfile; z=zipfile.ZipFile('CorridorKey-2.3-Portable-Single-EXE.zip'); n=z.namelist(); print(n); assert n == ['CorridorKey_Portable.exe'], f'ZIP must contain one EXE only, got: {n}'"
+          Compress-Archive -Path "dist/CorridorKey_Portable.exe" -DestinationPath "CorridorKey-2.4-Portable-Single-EXE.zip" -CompressionLevel Optimal
+          python -c "import zipfile; z=zipfile.ZipFile('CorridorKey-2.4-Portable-Single-EXE.zip'); n=z.namelist(); print(n); assert n == ['CorridorKey_Portable.exe'], f'ZIP must contain one EXE only, got: {n}'"
 
       - name: Upload single-EXE portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: CorridorKey-Portable-Single-EXE
-          path: CorridorKey-2.3-Portable-Single-EXE.zip
+          path: CorridorKey-2.4-Portable-Single-EXE.zip
           if-no-files-found: error
           retention-days: 14

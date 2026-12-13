@@ -13,6 +13,12 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path.cwd().resolve()
+APP_ICON = ROOT / "resources" / "corridorkey.ico"
+if not APP_ICON.is_file():
+    raise FileNotFoundError(
+        f"Shared CorridorKey application icon missing: {APP_ICON}. "
+        "Run scripts/generate_app_icon.py before building."
+    )
 
 datas = []
 binaries = []
@@ -103,6 +109,7 @@ app_exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(APP_ICON),
 )
 
 # The companion console helper bootstraps a separate Python venv on demand.
@@ -133,6 +140,7 @@ setup_exe = EXE(
     upx=False,
     console=True,
     disable_windowed_traceback=False,
+    icon=str(APP_ICON),
 )
 
 bundle = COLLECT(

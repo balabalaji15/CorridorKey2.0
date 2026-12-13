@@ -4636,31 +4636,142 @@ class App(ctk.CTk):
         except Exception:  # noqa: BLE001
             pass
 
-    def _set_icon(self) -> None:
+    def _animate_popup_open(self, popup, duration_ms: int = 180) -> None:
+        """Fade a dialog in with a short ease-out; ignore unsupported window managers."""
         try:
-            if os.name == "nt":
+            if popup is None or not popup.winfo_exists():
+                return
+            popup.attributes("-alpha", 0.0)
+            started = time.perf_counter()
+            duration = max(0.08, min(0.45, int(duration_ms) / 1000.0))
+
+            def tick():
+                try:
+                    if not popup.winfo_exists():
+                        return
+                    progress = min(1.0, (time.perf_counter() - started) / duration)
+                    eased = 1.0 - (1.0 - progress) ** 3
+                    popup.attributes("-alpha", max(0.0, min(1.0, eased)))
+                    if progress < 1.0:
+                        popup.after(16, tick)
+                except Exception:
+                    try:
+                        popup.attributes("-alpha", 1.0)
+                    except Exception:
+                        pass
+
+            popup.after(16, tick)
+        except Exception:
+            pass
+
+    def _show_toast(self, message: str, kind: str = "info", duration_ms: int = 3200) -> None:
+        """Show a compact status toast with a brief upward slide animation."""
+        if getattr(self, "_closing", False):
+            return
+        self._toast_token = int(getattr(self, "_toast_token", 0)) + 1
+        token = self._toast_token
+        for name in ("_toast_anim_job", "_toast_hide_job"):
+            job = getattr(self, name, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, name, None)
+
+        previous = getattr(self, "_toast_frame", None)
+        if previous is not None:
+            try:
+                if previous.winfo_exists():
+                    previous.destroy()
+            except Exception:
+                pass
+
+        accent = RED if str(kind or "info").lower() == "error" else ACCENT
+        frame = ctk.CTkFrame(
+            self, fg_color=CARD, corner_radius=12,
+            border_width=1, border_color=accent)
+        label = ctk.CTkLabel(
+            frame, text=str(message), font=self.f_small, text_color=TEXT,
+            justify="left", anchor="w", wraplength=390)
+        label.pack(fill="both", padx=16, pady=11)
+        self._toast_frame = frame
+        try:
+            self.update_idletasks()
+            frame.place(relx=1.0, rely=1.0, x=18, y=-76, anchor="se")
+        except Exception:
+            return
+
+        def slide_in(step: int = 0) -> None:
+            if token != getattr(self, "_toast_token", None):
+                return
+            try:
+                if not frame.winfo_exists():
+                    return
+                progress = min(1.0, step / 8.0)
+                eased = 1.0 - (1.0 - progress) ** 3
+                frame.place_configure(x=int(18 - 36 * eased), y=int(-76 - 22 * eased))
+                if step < 8:
+                    self._toast_anim_job = self.after(16, lambda: slide_in(step + 1))
+            except Exception:
+                pass
+
+        def slide_out(step: int = 0) -> None:
+            if token != getattr(self, "_toast_token", None):
+                return
+            try:
+                if not frame.winfo_exists():
+                    self._toast_frame = None
+                    return
+                progress = min(1.0, step / 8.0)
+                frame.place_configure(x=int(-18 + 36 * progress), y=int(-98 + 22 * progress))
+                if step < 8:
+                    self._toast_anim_job = self.after(16, lambda: slide_out(step + 1))
+                else:
+                    frame.destroy()
+                    self._toast_frame = None
+                    self._toast_anim_job = None
+                    self._toast_hide_job = None
+            except Exception:
+                self._toast_frame = None
+
+        slide_in()
+        wait_ms = max(1400, min(9000, int(duration_ms)))
+        self._toast_hide_job = self.after(wait_ms, slide_out)
+
+    def _set_icon(self) -> None:
+        """Use the common CorridorKey icon asset for the window and Windows taskbar."""
+        try:
+            ico = ROOT / "resources" / "corridorkey.ico"
+            if not ico.is_file():
                 ico = ROOT / "icon.ico"
-                if not ico.exists():
-                    ico = Path(tempfile.gettempdir()) / "corridorkey_icon.ico"
-                    self.logo_pil.resize((256, 256), Image.LANCZOS).save(
-                        ico, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+            if os.name == "nt" and ico.is_file():
                 self.iconbitmap(str(ico))
+            elif os.name == "nt":
+                fallback = Path(tempfile.gettempdir()) / "corridorkey_icon.ico"
+                if not fallback.is_file():
+                    self.logo_pil.save(
+                        fallback, format="ICO",
+                        sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+                self.iconbitmap(str(fallback))
             else:
-                from PIL import ImageTk
-                self._icon_ref = ImageTk.PhotoImage(self.logo_pil.resize((64, 64), Image.LANCZOS))
+                self._icon_ref = ImageTk.PhotoImage(
+                    self.logo_pil.resize((64, 64), Image.LANCZOS), master=self)
                 self.iconphoto(True, self._icon_ref)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def _set_toplevel_icon(self, window) -> None:
-        """Apply the same CorridorKey logo to child-window title bars where supported."""
+        """Apply the exact same CorridorKey application icon to child windows."""
         try:
-            ico = ROOT / "icon.ico"
-            if os.name == "nt" and ico.exists():
+            ico = ROOT / "resources" / "corridorkey.ico"
+            if not ico.is_file():
+                ico = ROOT / "icon.ico"
+            if os.name == "nt" and ico.is_file():
                 window.iconbitmap(str(ico))
             else:
-                from PIL import ImageTk
-                icon_ref = ImageTk.PhotoImage(self.logo_pil.resize((64, 64), Image.LANCZOS))
+                icon_ref = ImageTk.PhotoImage(
+                    self.logo_pil.resize((64, 64), Image.LANCZOS), master=window)
                 window.iconphoto(True, icon_ref)
                 self._window_icon_refs[id(window)] = icon_ref
         except Exception:
@@ -7898,22 +8009,23 @@ class App(ctk.CTk):
         self._close_feature_tour()
 
     def _close_feature_tour(self) -> None:
+        """Close the modeless guide without marking it completed."""
         win = getattr(self, "_feature_tour_window", None)
         self._feature_tour_window = None
         if win is not None:
             try:
                 if win.winfo_exists():
-                    win.grab_release()
                     win.destroy()
             except Exception:
                 pass
 
     def _show_feature_tour(self, first_run: bool = False) -> None:
-        """Open a short guided walkthrough of the main CorridorKey workflow."""
+        """Interactive first-run walkthrough that navigates the real workspace."""
         existing = getattr(self, "_feature_tour_window", None)
         if existing is not None:
             try:
                 if existing.winfo_exists():
+                    existing.deiconify()
                     existing.lift()
                     existing.focus_force()
                     return
@@ -7923,103 +8035,84 @@ class App(ctk.CTk):
         steps = [
             {
                 "eyebrow": "WELCOME",
-                "title": "Welcome to CorridorKey 2.0",
-                "body": "Your local VFX keying workspace. This quick tour walks through the normal path from footage to finished outputs. Your clips, models and renders stay in your project on this PC.",
+                "title": "Let's get your first shot ready",
+                "body": "This is an interactive guide, not just a welcome screen. We'll open the real workspaces and import a clip together. You can still use CorridorKey while this guide stays open.",
                 "items": [
-                    "Import footage into the Media library.",
-                    "Choose a clip and prepare its keying settings.",
-                    "Review the preview, then render one clip or a queue.",
+                    "Your source footage stays in its original folder.",
+                    "The portable app opens without downloading AI models.",
+                    "You can close this guide and reopen it from Quick Tour.",
                 ],
-                "tip": "You can reopen this guide anytime using Quick Tour in the top bar.",
-                "page": None,
+                "tip": "Start with a short clip so the first preview and render are easier to review.",
             },
             {
-                "eyebrow": "01 · MEDIA",
-                "title": "1. Bring in your footage",
-                "body": "Use the Media tab to build your clip library. Import Files and Import Folder are available in Classic and Queue Studio; switch workspaces from the bottom dock if you need the full media library.",
+                "eyebrow": "01 · IMPORT",
+                "title": "Bring footage into Media",
+                "body": "Media is your source library. Import supported videos, or a folder containing an image sequence. CorridorKey reads the selected files in place; it does not move or overwrite your originals.",
                 "items": [
-                    "Use Import Files or Import Folder to choose clips and image sequences.",
-                    "Select a clip to load it into the active workflow.",
-                    "Keep source footage in its original location; CorridorKey reads it from there.",
+                    "Choose Import footage to open the real Windows file picker.",
+                    "Video: MP4, MOV, AVI, MKV, WebM and MXF.",
+                    "Image sequences: EXR, PNG, JPG, TIFF and BMP.",
                 ],
-                "tip": "Start with a short test clip while learning the settings.",
-                "page": "Media",
+                "tip": "After import, CorridorKey selects your first new clip and takes you to Setup.",
             },
             {
                 "eyebrow": "02 · SETUP",
-                "title": "2. Prepare the key",
-                "body": "In Setup, choose your input and select the hint mode that matches the shot. No Hint is useful for a quick test; First Frame or Video Hint can guide difficult subjects and changing shots.",
+                "title": "Check your shot and key settings",
+                "body": "Your imported clip is selected in Setup. For a first test, keep No Hint and the default settings. Select only the output channels you need, then scrub the preview to inspect edges and motion.",
                 "items": [
-                    "Choose the output channels you need: Alpha, FG, Checker or Cutout.",
-                    "Adjust despill and other render settings only as needed.",
-                    "Create Hint Mask opens the optional PhotoCraft editor when you need to paint a matte.",
+                    "Confirm the input field shows the clip you imported.",
+                    "Review more than one frame, especially around hair and fast motion.",
+                    "Check the output folder before starting a render.",
                 ],
-                "tip": "For a first test, keep the default settings and render a short range.",
-                "page": "Setup",
+                "tip": "This guide never changes your render settings or starts a render automatically.",
             },
             {
-                "eyebrow": "03 · PREVIEW",
-                "title": "3. Check the result before rendering",
-                "body": "Use the preview to inspect the input and generated result. Compare views, play through motion, and check edges on more than one frame before committing to a longer render.",
+                "eyebrow": "03 · HARDWARE",
+                "title": "Check your system before rendering",
+                "body": "Open CPU/GPU to review the available hardware and system activity. AI rendering in this build requires a supported NVIDIA GPU, a working driver and the CUDA runtime. CPU-only inference is not supported.",
                 "items": [
-                    "Use the preview tabs to switch between Input and available result channels.",
-                    "Use playback and frame stepping to inspect motion and edge stability.",
-                    "Use the preview background controls to judge transparency and fine hair edges.",
+                    "Confirm that your NVIDIA GPU is detected.",
+                    "Leave free disk space for temporary data and rendered outputs.",
+                    "Return to Setup when you are ready to continue.",
                 ],
-                "tip": "A clean first frame does not guarantee a clean shot—scrub through the clip.",
-                "page": "Setup",
+                "tip": "Test with a short shot before processing a long production clip.",
             },
             {
-                "eyebrow": "04 · QUEUE",
-                "title": "4. Render one clip or a batch",
-                "body": "Add clips to the render queue when you want to process several shots. Queue Studio keeps queue controls in Setup; Classic also has a dedicated Queue tab. Use Run Queue to process the list through the local render engine.",
+                "eyebrow": "04 · OPTIONAL AI SETUP",
+                "title": "Download models only when you need them",
+                "body": "The portable app contains the interface and lightweight files, not the multi-gigabyte AI models. Open Model downloads in Settings when you are ready to prepare AI rendering. You can explore the rest of the app without downloading them.",
                 "items": [
-                    "Run a single clip first to confirm your settings.",
-                    "For batches, check each clip's input, hint and output settings.",
-                    "Watch the log and task status for progress or errors.",
+                    "The setup prepares the local render environment and required models.",
+                    "Keep CorridorKey open and allow several GB of free disk space.",
+                    "A supported NVIDIA CUDA GPU and driver are still required.",
                 ],
-                "tip": "Avoid changing or moving source files while a render is running.",
-                "page": "Queue",
+                "tip": "Open model downloads takes you directly to the related Settings section.",
             },
             {
-                "eyebrow": "05 · OUTPUTS",
-                "title": "5. Choose the right output format",
-                "body": "Choose the format for the job. EXR is intended for scene-linear VFX workflows; PNG creates a 16-bit image sequence; Video creates an encoded review file. PNG writing preserves the renderer's existing pixel values without an extra export colour transform.",
+                "eyebrow": "05 · FIRST RENDER",
+                "title": "You're ready for your first render",
+                "body": "Return to Setup, confirm your clip and output folder, then press Run when you're ready. CorridorKey checks the local render environment and GPU before starting, and reports missing components with the next step to take.",
                 "items": [
-                    "EXR: image sequences with the selected EXR compression.",
-                    "PNG: 16-bit image sequences for supported Queue Studio workflows.",
-                    "Video: convenient encoded previews and review files.",
+                    "Use Stop to cancel an active render.",
+                    "Open folder takes you to completed output files.",
+                    "Use Quick Tour later to revisit this walkthrough.",
                 ],
-                "tip": "Check the output folder and settings log after your first successful render.",
-                "page": "Queue",
-            },
-            {
-                "eyebrow": "06 · HARDWARE",
-                "title": "6. Check your GPU and preferences",
-                "body": "Open CPU/GPU to review the available hardware and system activity. CorridorKey's inference renderer requires a supported CUDA GPU. Preferences contains interface, preview cache and colour-management options.",
-                "items": [
-                    "Confirm that the NVIDIA GPU is detected before a long render.",
-                    "Keep enough free disk space for image sequences and render outputs.",
-                    "Use Preferences to review OCIO, preview cache and interface settings.",
-                ],
-                "tip": "If a render fails, check the Log and the detailed error section before changing settings.",
-                "page": "CPU/GPU",
+                "tip": "The guide will leave the Run button ready, but it will never launch a render for you.",
             },
         ]
 
         win = ctk.CTkToplevel(self)
         self._feature_tour_window = win
-        win.title("CorridorKey · First Run Guide")
-        win.geometry("760x520")
-        win.minsize(700, 480)
-        win.resizable(False, False)
+        win.title("CorridorKey · Guided Setup")
+        win.geometry("760x560")
+        win.minsize(680, 520)
+        win.resizable(True, True)
         win.transient(self)
         win.configure(fg_color=BG)
         self._set_toplevel_icon(win)
 
-        outer = ctk.CTkFrame(
-            win, fg_color=CARD, corner_radius=18,
-            border_width=1, border_color=SEP)
+        outer = ctk.CTkFrame(win, fg_color=CARD, corner_radius=18,
+                             border_width=1, border_color=SEP)
         outer.pack(fill="both", expand=True, padx=14, pady=14)
         outer.grid_columnconfigure(0, weight=1)
         outer.grid_rowconfigure(3, weight=1)
@@ -8027,47 +8120,38 @@ class App(ctk.CTk):
         top = ctk.CTkFrame(outer, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", padx=24, pady=(16, 10))
         top.grid_columnconfigure(1, weight=1)
-
-        # Reuse the application's exact embedded brand mark; keep a strong
-        # reference for the lifetime of the toplevel so Tk never drops it.
-        tour_logo = self.logo_pil.resize((46, 46), Image.LANCZOS)
+        tour_logo = self.logo_pil.resize((44, 44), Image.LANCZOS)
         self._feature_tour_logo_image = ctk.CTkImage(
-            light_image=tour_logo, dark_image=tour_logo, size=(46, 46))
-        logo_label = ctk.CTkLabel(
-            top, text="", image=self._feature_tour_logo_image,
-            width=46, height=46)
-        logo_label.grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 12))
-
-        brand_title = ctk.CTkLabel(
-            top, text="CORRIDORKEY 2.0",
+            light_image=tour_logo, dark_image=tour_logo, size=(44, 44))
+        ctk.CTkLabel(top, text="", image=self._feature_tour_logo_image,
+                     width=44, height=44).grid(
+                         row=0, column=0, rowspan=2, sticky="w", padx=(0, 12))
+        ctk.CTkLabel(
+            top, text="CORRIDORKEY",
             font=ctk.CTkFont(family=FONT, size=16, weight="bold"),
-            text_color=TEXT, anchor="w")
-        brand_title.grid(row=0, column=1, sticky="sw")
+            text_color=TEXT, anchor="w").grid(row=0, column=1, sticky="sw")
         eyebrow = ctk.CTkLabel(
-            top, text="FIRST-RUN GUIDE",
-            font=ctk.CTkFont(family=FONT, size=10, weight="bold"),
+            top, text="", font=ctk.CTkFont(family=FONT, size=10, weight="bold"),
             text_color=ACCENT, anchor="w")
         eyebrow.grid(row=1, column=1, sticky="nw", pady=(2, 0))
-        counter = ctk.CTkLabel(
-            top, text="01 / 07", font=self.f_small, text_color=SUBTLE)
+        counter = ctk.CTkLabel(top, text="01 / 06", font=self.f_small, text_color=SUBTLE)
         counter.grid(row=0, column=2, rowspan=2, sticky="e", padx=(12, 0))
 
         progress = ctk.CTkProgressBar(
-            outer, height=5, corner_radius=3,
-            fg_color=FIELD, progress_color=ACCENT)
-        progress.grid(row=1, column=0, sticky="ew", padx=24, pady=(0, 18))
+            outer, height=5, corner_radius=3, fg_color=FIELD, progress_color=ACCENT)
+        progress.grid(row=1, column=0, sticky="ew", padx=24, pady=(0, 16))
 
         content = ctk.CTkFrame(outer, fg_color="transparent")
         content.grid(row=2, column=0, sticky="nsew", padx=28)
         content.grid_columnconfigure(0, weight=1)
         title = ctk.CTkLabel(
-            content, text="", font=ctk.CTkFont(family=FONT, size=25, weight="bold"),
+            content, text="", font=ctk.CTkFont(family=FONT, size=24, weight="bold"),
             text_color=TEXT, anchor="w", justify="left", wraplength=660)
         title.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         body = ctk.CTkLabel(
             content, text="", font=self.f_body, text_color=SUBTLE,
             anchor="w", justify="left", wraplength=660)
-        body.grid(row=1, column=0, sticky="ew", pady=(0, 15))
+        body.grid(row=1, column=0, sticky="ew", pady=(0, 14))
 
         points_frame = ctk.CTkFrame(content, fg_color=FIELD, corner_radius=12)
         points_frame.grid(row=2, column=0, sticky="ew")
@@ -8093,68 +8177,178 @@ class App(ctk.CTk):
         footer = ctk.CTkFrame(outer, fg_color="transparent")
         footer.grid(row=4, column=0, sticky="ew", padx=22, pady=(8, 18))
         footer.grid_columnconfigure(2, weight=1)
+        state = {"index": 0, "model_settings_opened": False}
         back_btn = ctk.CTkButton(
-            footer, text="Back", width=78, height=34,
-            fg_color=FIELD, hover_color=SEP, text_color=TEXT,
-            command=lambda: show_step(max(0, state["index"] - 1)))
+            footer, text="Back", width=78, height=36, fg_color=FIELD,
+            hover_color=SEP, text_color=TEXT,
+            command=lambda: show_step(state["index"] - 1))
         back_btn.grid(row=0, column=0, padx=(0, 7))
         skip_btn = ctk.CTkButton(
-            footer, text="Skip tour", width=88, height=34,
+            footer, text="Skip guide", width=94, height=36,
             fg_color="transparent", hover_color=FIELD, text_color=SUBTLE,
             command=self._finish_feature_tour)
         skip_btn.grid(row=0, column=1, padx=4)
-        next_btn = ctk.CTkButton(
-            footer, text="Next", width=108, height=34,
+        primary_btn = ctk.CTkButton(
+            footer, text="Start guide", width=180, height=38,
             fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT,
-            font=ctk.CTkFont(family=FONT, size=11, weight="bold"),
-            command=lambda: advance())
-        next_btn.grid(row=0, column=3, padx=(7, 0))
+            font=ctk.CTkFont(family=FONT, size=11, weight="bold"))
+        primary_btn.grid(row=0, column=3, padx=(7, 0))
 
-        state = {"index": 0}
+        def route_to_page(page: str, done=None) -> None:
+            try:
+                visible = self._workspace_pages_for(
+                    self._current_workspace_name(),
+                    photocraft_enabled=bool(getattr(self, "_photocraft_workspace_enabled", False)))
+                if page == "Media" and page not in visible:
+                    self._on_workspace_dock_select("Queue Studio")
+
+                    def finish_route():
+                        try:
+                            self._on_left("Media")
+                        finally:
+                            if callable(done):
+                                done()
+
+                    self.after(360, finish_route)
+                    return
+                self._on_left(page)
+            except Exception as exc:
+                self._show_toast(f"Could not open {page}: {exc}", "error")
+            if callable(done):
+                self.after_idle(done)
+
+        def open_model_downloads() -> None:
+            self._open_preferences()
+
+            def focus_downloads() -> None:
+                try:
+                    panel = getattr(self, "_preferences_scroll_body", None)
+                    canvas = getattr(panel, "_parent_canvas", None)
+                    if canvas is not None:
+                        canvas.yview_moveto(1.0)
+                    button = getattr(self, "pref_model_download_button", None)
+                    if button is not None and button.winfo_exists():
+                        button.focus_set()
+                    settings_window = getattr(self, "_preferences_window", None)
+                    if settings_window is not None and settings_window.winfo_exists():
+                        settings_window.lift()
+                except Exception:
+                    pass
+
+            self.after(280, focus_downloads)
+
+        def import_footage() -> None:
+            primary_btn.configure(state="disabled", text="Opening Media…")
+
+            def show_picker():
+                before = {item.get("nkey") for item in (getattr(self, "media", []) or [])}
+                try:
+                    win.withdraw()
+                except Exception:
+                    pass
+                added = self._media_import_files()
+                try:
+                    win.deiconify()
+                    win.lift()
+                except Exception:
+                    pass
+
+                new_items = [
+                    item for item in (getattr(self, "media", []) or [])
+                    if item.get("nkey") not in before
+                ]
+                if added > 0 and new_items:
+                    selected = new_items[0]
+                    try:
+                        self._media_select(selected.get("key") or selected.get("path"))
+                        self._on_left("Setup")
+                    except Exception as exc:
+                        self._show_toast(f"Footage imported, but Setup could not open: {exc}", "error")
+                    show_step(2)
+                else:
+                    primary_btn.configure(state="normal", text="Import footage")
+                    tip.configure(
+                        text="TIP  ·  No new clip was added. The guide is still here; try again or skip the guide.")
+
+            route_to_page("Media", done=show_picker)
+
+        def primary_action() -> None:
+            index = state["index"]
+            if index == 0:
+                show_step(1)
+            elif index == 1:
+                import_footage()
+            elif index == 2:
+                show_step(3)
+            elif index == 3:
+                show_step(4)
+            elif index == 4:
+                if not state["model_settings_opened"]:
+                    state["model_settings_opened"] = True
+                    primary_btn.configure(text="Continue")
+                    open_model_downloads()
+                else:
+                    show_step(5)
+            else:
+                route_to_page("Setup")
+                try:
+                    self.b_run.focus_set()
+                except Exception:
+                    pass
+                self._finish_feature_tour()
 
         def show_step(index: int) -> None:
             index = max(0, min(len(steps) - 1, int(index)))
             state["index"] = index
             step = steps[index]
-            eyebrow.configure(text="FIRST-RUN GUIDE  ·  " + step["eyebrow"])
+            eyebrow.configure(
+                text=("FIRST-RUN GUIDE" if first_run else "QUICK TOUR")
+                + "  ·  " + step["eyebrow"])
             counter.configure(text=f"{index + 1:02d} / {len(steps):02d}")
             progress.set((index + 1) / len(steps))
             title.configure(text=step["title"])
             body.configure(text=step["body"])
-            for label, text_value in zip(point_labels, step["items"]):
-                label.configure(text=text_value)
+            for label, item_text in zip(point_labels, step["items"]):
+                label.configure(text=item_text)
             tip.configure(text="TIP  ·  " + step["tip"])
             back_btn.configure(state="normal" if index > 0 else "disabled")
-            if index == len(steps) - 1:
-                next_btn.configure(text="Finish tour", command=self._finish_feature_tour)
-            else:
-                next_btn.configure(text="Next", command=advance)
+            labels = (
+                "Start guide", "Import footage", "Check GPU", "Continue",
+                "Open model downloads" if not state["model_settings_opened"] else "Continue",
+                "Finish & open Setup",
+            )
+            primary_btn.configure(text=labels[index], state="normal")
+            if index == 1:
+                primary_btn.configure(state="disabled", text="Opening Media…")
+                route_to_page(
+                    "Media",
+                    done=lambda: primary_btn.configure(
+                        state="normal", text="Import footage"))
+            elif index == 2:
+                route_to_page("Setup")
+            elif index == 3:
+                route_to_page("CPU/GPU")
+            elif index == 5:
+                route_to_page("Setup")
 
-        def advance() -> None:
-            if state["index"] >= len(steps) - 1:
-                self._finish_feature_tour()
-            else:
-                show_step(state["index"] + 1)
-
-        # Bind after the callbacks exist; keyboard navigation is optional but handy.
+        primary_btn.configure(command=primary_action)
         win.protocol("WM_DELETE_WINDOW", self._close_feature_tour)
         win.bind("<Escape>", lambda _event: self._close_feature_tour())
-        win.bind("<Right>", lambda _event: advance())
+        win.bind("<Right>", lambda _event: primary_action())
         win.bind("<Left>", lambda _event: show_step(state["index"] - 1))
         show_step(0)
         win.update_idletasks()
-        parent_x = self.winfo_rootx()
-        parent_y = self.winfo_rooty()
-        parent_w = max(760, self.winfo_width())
-        parent_h = max(520, self.winfo_height())
+        parent_x, parent_y = self.winfo_rootx(), self.winfo_rooty()
+        parent_w, parent_h = max(760, self.winfo_width()), max(560, self.winfo_height())
         x = parent_x + max(0, (parent_w - 760) // 2)
-        y = parent_y + max(0, (parent_h - 520) // 2)
-        win.geometry(f"760x520+{x}+{y}")
+        y = parent_y + max(0, (parent_h - 560) // 2)
+        win.geometry(f"760x560+{x}+{y}")
+        # Deliberately modeless: the actual app remains usable behind the guide.
         try:
-            win.grab_set()
             win.focus_force()
         except Exception:
             pass
+        self.after(25, lambda popup=win: self._animate_popup_open(popup))
 
     def _load_preferences_file(self) -> dict:
         defaults = {
@@ -8534,6 +8728,7 @@ class App(ctk.CTk):
                 pass
         win = ctk.CTkToplevel(self)
         self._preferences_window = win
+        self.after(25, lambda popup=win: self._animate_popup_open(popup))
         win.title("CorridorKey — Settings")
         win.geometry("700x800")
         win.minsize(620, 660)
@@ -8552,6 +8747,7 @@ class App(ctk.CTk):
                      text_color=SUBTLE).pack(anchor="w", padx=22, pady=(0, 8))
 
         body = ctk.CTkScrollableFrame(win, fg_color="transparent", corner_radius=0)
+        self._preferences_scroll_body = body
         body.grid(row=1, column=0, sticky="nsew", padx=18, pady=14)
         body.grid_columnconfigure(0, weight=1)
 
@@ -9049,6 +9245,7 @@ class App(ctk.CTk):
             except Exception:
                 pass
         self._preferences_window = None
+        self._preferences_scroll_body = None
 
     def _current_workspace_name(self) -> str:
         """Return the user-facing top-level workspace name (PhotoCraft is a Queue shell)."""
@@ -16354,13 +16551,16 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if added:
             self._media_after_import()
             self._append(f"[Media] Imported {added} clip(s) into the media library.", tag="ok")
+            self._show_toast(f"Imported {added} clip(s) into Media.", "success")
         elif errors:
             self._append(
                 "[Media] Import did not add any files. " + " | ".join(errors[:5]), tag="dim")
+            self._show_toast("Import couldn't add those files. Check the Log for details.", "error")
         else:
             self._append(
                 "[Media] No new supported files were selected (they may already be imported).",
                 tag="dim")
+            self._show_toast("No new footage imported. Select a supported clip or frame folder.", "info")
         return added
 
     def _handle_queue_studio_file_drop(self, paths) -> None:
@@ -17606,6 +17806,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         settings["v_out"] = dict(settings.get("v_out") or {})
         settings["v_adv"] = dict(settings.get("v_adv") or {})
         win = ctk.CTkToplevel(self)
+        win = ctk.CTkToplevel(self)
+        self.after(25, lambda popup=win: self._animate_popup_open(popup))
         win.title(f"Clip Settings — {Path(item['clip']).name}")
         win.geometry("720x720")
         win.minsize(620, 540)
@@ -18252,6 +18454,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             return
         win = ctk.CTkToplevel(self)
         self.adv_win = win
+        self.adv_win = win
+        self.after(25, lambda popup=win: self._animate_popup_open(popup))
         win.title("CorridorKey \u2013 Advanced options")
         win.configure(fg_color=BG)
         win.geometry("560x680")

@@ -32,6 +32,7 @@ REQUIRED_FILES = (
     "scripts/download_weights.py",
     "scripts/setup_and_download_models.py",
     "corridorkey/runtime.py",
+    "resources/corridorkey.ico",
     "weights/.gitkeep",
     "vfms/cradio/.gitkeep",
     "vfms/moge/.gitkeep",
@@ -177,6 +178,12 @@ def run_installer() -> int:
     root.geometry("620x390")
     root.minsize(560, 360)
     root.configure(bg="#111318")
+    try:
+        app_icon = payload / "resources" / "corridorkey.ico"
+        if app_icon.is_file():
+            root.iconbitmap(str(app_icon))
+    except Exception:
+        pass
     root.columnconfigure(0, weight=1)
 
     title = tk.Label(

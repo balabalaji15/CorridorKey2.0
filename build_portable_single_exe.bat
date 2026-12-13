@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul
-title Build CorridorKey 2.3 Single EXE Portable
+title Build CorridorKey 2.4 Single EXE Portable
 cd /d "%~dp0"
 
 echo.
 echo ============================================================
-echo       CorridorKey 2.3 - Single EXE Portable Build
+echo       CorridorKey 2.4 - Single EXE Portable Build
 echo ============================================================
 echo Build must run on Windows x64 with Python 3.12.
 echo.
@@ -33,6 +33,8 @@ echo Installing pinned build dependencies...
 if errorlevel 1 goto :FAIL
 "%PYTHON_EXE%" -m pip install -r "requirements-exe-build.txt"
 if errorlevel 1 goto :FAIL
+"%PYTHON_EXE%" "scripts\generate_app_icon.py"
+if errorlevel 1 goto :FAIL
 
 echo.
 echo [1/3] Building the internal CorridorKey payload...
@@ -44,7 +46,7 @@ if not exist "dist\CorridorKey\infer.py" goto :PAYLOAD_FAILED
 
 echo.
 echo [2/3] Bundling the entire portable folder into one self-extracting EXE...
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build\portable-single" --specpath "build\portable-single" --add-data "%CD%\dist\CorridorKey;payload\CorridorKey" "corridorkey_portable_installer.py"
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build\portable-single" --specpath "build\portable-single" --add-data "%CD%\dist\CorridorKey;payload\CorridorKey" --icon "resources\corridorkey.ico" "corridorkey_portable_installer.py"
 if errorlevel 1 goto :FAIL
 if not exist "dist\CorridorKey_Portable.exe" goto :SINGLE_EXE_FAILED
 
@@ -55,13 +57,13 @@ if errorlevel 1 goto :SELF_TEST_FAILED
 
 echo.
 echo Creating ZIP with exactly one file...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path 'dist\CorridorKey_Portable.exe' -DestinationPath 'CorridorKey-2.3-Portable-Single-EXE.zip' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path 'dist\CorridorKey_Portable.exe' -DestinationPath 'CorridorKey-2.4-Portable-Single-EXE.zip' -Force"
 if errorlevel 1 goto :FAIL
 
 echo.
 echo SUCCESS:
 echo   dist\CorridorKey_Portable.exe
-echo   CorridorKey-2.3-Portable-Single-EXE.zip
+echo   CorridorKey-2.4-Portable-Single-EXE.zip
 echo.
 echo The ZIP contains only CorridorKey_Portable.exe.
 pause

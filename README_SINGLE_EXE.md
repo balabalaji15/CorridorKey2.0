@@ -1,4 +1,4 @@
-# CorridorKey 2.3 — Single-EXE Portable Edition
+# CorridorKey 2.4 — Single-EXE Portable Edition
 
 ## What you download
 
@@ -36,6 +36,14 @@ The large checkpoint/foundation weights are deliberately NOT bundled into the si
 
 A supported NVIDIA CUDA GPU and working driver remain required for AI inference.
 
+## First-run experience
+
+The first launch opens an interactive, modeless guide. It navigates to Media, launches the real footage picker, selects the first newly imported clip, returns to Setup, visits the hardware page, and can jump directly to Settings → Model downloads. The guide never starts a render or downloads models without an explicit click. Close it at any time and reopen it from Quick Tour.
+
+The interface uses short ease-out fades for dialogs, a sliding toast for import feedback, and the existing segmented-control, workspace-dock and preview transitions. Motion is intentionally brief and restrained so it helps orientation without slowing down editing.
+
+The same CorridorKey brand mark is generated as a multi-size Windows icon and applied to the installer, main app, taskbar and child windows.
+
 ## Build
 
 Build on Windows x64 with Python 3.12:
@@ -44,7 +52,7 @@ Build on Windows x64 with Python 3.12:
 build_portable_single_exe.bat
 ```
 
-The build first creates the internal one-directory payload using `CorridorKey.spec`, then embeds that entire folder as data in a PyInstaller `--onefile --windowed` bootstrapper. GitHub Actions builds and smoke-tests the single EXE on a Windows runner.
+The build first generates the shared icon from the embedded CorridorKey logo, then creates the internal one-directory payload using `CorridorKey.spec`, and embeds that entire folder as data in a PyInstaller `--onefile --windowed` bootstrapper. GitHub Actions builds and smoke-tests the single EXE on a Windows runner.
 
 The final ZIP is checked to contain exactly one entry: `CorridorKey_Portable.exe`.
 
