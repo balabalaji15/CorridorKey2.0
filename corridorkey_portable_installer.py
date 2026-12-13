@@ -8,6 +8,7 @@ No registry entries, services, PATH changes, or administrator access are used.
 from __future__ import annotations
 
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -257,6 +258,55 @@ def run_installer() -> int:
         return target
 
     busy = {"value": False}
+    progress_events: queue.Queue = queue.Queue()
+
+    def poll_progress() -> None:
+        try:
+            while True:
+                event, *values = progress_events.get_nowait()
+                if event == "progress":
+                    copied, total, relative = values
+                    progress.configure(value=(copied / max(total, 1)) * 100)
+                    status_var.set(f"Extracting: {relative}")
+                elif event == "finished":
+                    destination, launch_when_done, error = values
+                    finish_install(destination, launch_when_done, error)
+        except queue.Empty:
+            pass
+        if busy["value"]:
+            root.after(100, poll_progress)
+
+    def finish_install(destination: Path, launch_when_done: bool, error) -> None:
+        busy["value"] = False
+        install_button.configure(state="normal")
+        extract_button.configure(state="normal")
+        browse_button.configure(state="normal")
+        entry.configure(state="normal")
+        if error is not None:
+            status_var.set("Setup did not complete.")
+            messagebox.showerror(
+                "CorridorKey setup failed",
+                f"Could not create the portable folder:\n{destination}\n\n{type(error).__name__}: {error}",
+                parent=root)
+            return
+
+        progress.configure(value=100)
+        status_var.set(f"Portable folder ready: {destination}")
+        if launch_when_done:
+            try:
+                launch_app(destination)
+                root.destroy()
+            except Exception as exc:
+                messagebox.showerror(
+                    "Could not launch CorridorKey",
+                    f"The files were extracted successfully, but the app could not start:\n{exc}",
+                    parent=root)
+        else:
+            messagebox.showinfo(
+                "CorridorKey is ready",
+                f"Portable files were extracted to:\n{destination}\n\n"
+                "Run CorridorKey.exe in that folder whenever you want to use the app.",
+                parent=root)
 
     def begin_install(launch_when_done: bool) -> None:
         if busy["value"]:
@@ -290,10 +340,7 @@ def run_installer() -> int:
         status_var.set("Extracting CorridorKey portable files…")
 
         def report(copied: int, total: int, relative: str) -> None:
-            def update_ui() -> None:
-                progress.configure(value=(copied / max(total, 1)) * 100)
-                status_var.set(f"Extracting: {relative}")
-            root.after(0, update_ui)
+            progress_events.put(("progress", copied, total, relative))
 
         def worker() -> None:
             error = None
@@ -301,41 +348,9 @@ def run_installer() -> int:
                 copy_payload(payload, destination, report)
             except Exception as exc:
                 error = exc
+            progress_events.put(("finished", destination, launch_when_done, error))
 
-            def finish() -> None:
-                busy["value"] = False
-                install_button.configure(state="normal")
-                extract_button.configure(state="normal")
-                browse_button.configure(state="normal")
-                entry.configure(state="normal")
-                if error is not None:
-                    status_var.set("Setup did not complete.")
-                    messagebox.showerror(
-                        "CorridorKey setup failed",
-                        f"Could not create the portable folder:\n{destination}\n\n{type(error).__name__}: {error}",
-                        parent=root)
-                    return
-
-                progress.configure(value=100)
-                status_var.set(f"Portable folder ready: {destination}")
-                if launch_when_done:
-                    try:
-                        launch_app(destination)
-                        root.destroy()
-                    except Exception as exc:
-                        messagebox.showerror(
-                            "Could not launch CorridorKey",
-                            f"The files were extracted successfully, but the app could not start:\n{exc}",
-                            parent=root)
-                else:
-                    messagebox.showinfo(
-                        "CorridorKey is ready",
-                        f"Portable files were extracted to:\n{destination}\n\n"
-                        "Run CorridorKey.exe in that folder whenever you want to use the app.",
-                        parent=root)
-
-            root.after(0, finish)
-
+        root.after(100, poll_progress)
         threading.Thread(target=worker, daemon=True, name="CorridorKeyPortableExtractor").start()
 
     install_button = ttk.Button(
