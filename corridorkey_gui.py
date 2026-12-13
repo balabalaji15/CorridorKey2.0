@@ -13556,6 +13556,9 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
 
     def _handle_model_download_finished(self, code: int) -> None:
         self._model_download_running = False
+        ffmpeg_bin = ROOT / ".corridorkey_runtime" / "ffmpeg" / "bin"
+        if (ffmpeg_bin / "ffmpeg.exe").is_file():
+            os.environ["PATH"] = str(ffmpeg_bin) + os.pathsep + os.environ.get("PATH", "")
         try:
             if getattr(self, "pref_model_download_button", None) is not None:
                 self.pref_model_download_button.configure(text="Download Models", state="normal")
@@ -13563,10 +13566,15 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             pass
         missing = self._missing_model_assets()
         if code == 0 and not missing:
+            gpu_status = (
+                " Models are downloaded; AI rendering still requires a supported NVIDIA GPU and driver."
+                if not shutil.which("nvidia-smi") else
+                " Models and render dependencies are prepared."
+            )
             try:
                 if getattr(self, "pref_model_download_status", None) is not None:
                     self.pref_model_download_status.configure(
-                        text="Models downloaded. Render dependencies are prepared.")
+                        text="Models downloaded." + gpu_status)
             except Exception:
                 pass
             self._append(
@@ -13574,7 +13582,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 tag="ok")
             messagebox.showinfo(
                 "CorridorKey models ready",
-                "The model files are saved in the project weights\ and vfms\ folders. Restart is not required.",
+                "The model files are saved in the project weights\\ and vfms\\ folders. Restart is not required."
+                + gpu_status,
                 parent=self)
         else:
             try:
