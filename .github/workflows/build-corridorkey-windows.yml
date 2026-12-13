@@ -1,0 +1,92 @@
+name: Build CorridorKey Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - v2.2-exe-edition
+    paths:
+      - "CorridorKey.spec"
+      - "requirements-exe-build.txt"
+      - "build_windows_exe.bat"
+      - "corridorkey_gui.py"
+      - "scripts/**"
+      - "corridorkey/**"
+      - "third_party/MoGe/**"
+      - "resources/**"
+      - "infer.py"
+      - "requirements.txt"
+      - ".github/workflows/build-corridorkey-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-exe-build.txt
+
+      - name: Install EXE build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-exe-build.txt
+
+      - name: Validate Python syntax
+        shell: pwsh
+        run: |
+          python -m compileall -q corridorkey_gui.py infer.py scripts corridorkey
+
+      - name: Build GUI and setup helper
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean CorridorKey.spec
+
+      - name: Verify distribution layout
+        shell: pwsh
+        run: |
+          $root = "dist/CorridorKey"
+          $required = @(
+            "$root/CorridorKey.exe",
+            "$root/CorridorKeySetup.exe",
+            "$root/infer.py",
+            "$root/corridorkey_gui.py",
+            "$root/requirements.txt",
+            "$root/scripts/download_weights.py",
+            "$root/weights/.gitkeep",
+            "$root/vfms/cradio/.gitkeep",
+            "$root/vfms/moge/.gitkeep",
+            "$root/vfms/rvm/.gitkeep"
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path $item)) {
+              throw "Missing EXE distribution file: $item"
+            }
+          }
+          & "$root/CorridorKeySetup.exe" --help
+          if ($LASTEXITCODE -ne 0) {
+            throw "CorridorKeySetup.exe --help smoke test failed."
+          }
+
+      - name: Package portable folder
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/CorridorKey/*" -DestinationPath "CorridorKey-Windows-EXE.zip" -CompressionLevel Optimal
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CorridorKey-Windows-EXE
+          path: CorridorKey-Windows-EXE.zip
+          if-no-files-found: error
+          retention-days: 14
