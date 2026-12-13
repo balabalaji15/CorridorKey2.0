@@ -1,175 +1,191 @@
 @echo off
 setlocal EnableExtensions
-title CorridorKey 2.0 - Launcher and Setup
-
-REM ============================================================
-REM CorridorKey 2.0 - GUI dependency installer + portable launcher
-REM Combines:
-REM   - TkinterDnD2 drag-and-drop installation
-REM   - CorridorKey GUI dependency checks
-REM   - OpenColorIO 2.5+ installation and verification
-REM   - GUI launch
-REM Uses the folder containing this BAT file as the project root.
-REM ============================================================
-
+chcp 65001 >nul
+title CorridorKey 2.1 - Automatic Setup and Launcher
 cd /d "%~dp0"
 set "ROOT=%~dp0"
+set "RUNTIME=%ROOT%.corridorkey_runtime"
 set "PYTHON_EXE="
 set "PYTHON_ARGS="
+set "BASE_PYTHON="
+set "BASE_ARGS="
 
 echo.
 echo ============================================================
-echo       CorridorKey 2.0 - Setup and Launcher
+echo       CorridorKey 2.1 - Automatic Setup and Launcher
 echo ============================================================
-echo Project folder:
-echo %ROOT%
+echo Project folder: %ROOT%
 echo.
-echo This launcher checks your Python environment and CorridorKey engine files.
-echo On the first successful launch, a guided feature tour opens inside the app.
-echo You can replay it later with the Quick Tour button in CorridorKey.
+echo First run automatically prepares Python, app dependencies and FFmpeg when missing.
+echo Model weights are downloaded from inside Model Brain when you choose Download Model.
 echo.
 
-echo [1/4] Checking Python environment...
-REM Find a working project virtual environment first.
+if not exist "%RUNTIME%" mkdir "%RUNTIME%"
+
+REM 1. Reuse a working existing project venv when possible.
 if exist "%ROOT%venv\Scripts\python.exe" (
-    "%ROOT%venv\Scripts\python.exe" -c "import sys" >nul 2>&1
+    "%ROOT%venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
     if not errorlevel 1 (
         set "PYTHON_EXE=%ROOT%venv\Scripts\python.exe"
-        echo Using project virtual environment.
-    ) else (
-        echo Existing venv is not usable on this computer.
+        echo [1/5] Using the existing project venv.
     )
 )
 
-REM Fall back to system Python.
+REM 2. Reuse the dedicated automatic-setup venv if it is valid.
+if not defined PYTHON_EXE if exist "%RUNTIME%\venv\Scripts\python.exe" (
+    "%RUNTIME%\venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+    if not errorlevel 1 (
+        set "PYTHON_EXE=%RUNTIME%\venv\Scripts\python.exe"
+        echo [1/5] Reusing the CorridorKey local venv.
+    )
+)
+
+REM 3. If no usable venv exists, find a compatible base interpreter.
 if not defined PYTHON_EXE (
     where python >nul 2>&1
     if not errorlevel 1 (
-        python -c "import sys" >nul 2>&1
-        if not errorlevel 1 (
-            set "PYTHON_EXE=python"
-            echo Using system Python.
-        )
+        python -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+        if not errorlevel 1 set "BASE_PYTHON=python"
     )
 )
-
-REM Final fallback: Windows Python launcher.
-if not defined PYTHON_EXE (
+if not defined PYTHON_EXE if not defined BASE_PYTHON (
     where py >nul 2>&1
     if not errorlevel 1 (
-        py -3 -c "import sys" >nul 2>&1
+        py -3.13 -c "import sys" >nul 2>&1
         if not errorlevel 1 (
-            set "PYTHON_EXE=py"
-            set "PYTHON_ARGS=-3"
-            echo Using Windows Python Launcher.
+            set "BASE_PYTHON=py"
+            set "BASE_ARGS=-3.13"
         )
     )
 )
 
+REM 4. Install a project-local Python 3.13 if Windows has no compatible Python.
+if not defined PYTHON_EXE if not defined BASE_PYTHON (
+    echo [1/5] Python 3.10-3.13 was not found. Downloading official Python 3.13.17...
+    if not exist "%RUNTIME%\python" mkdir "%RUNTIME%\python"
+    if not exist "%RUNTIME%\python-3.13.17-amd64.exe" (
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe' -OutFile '%RUNTIME%\python-3.13.17-amd64.exe'"
+        if errorlevel 1 goto :PYTHON_DOWNLOAD_FAILED
+    )
+    "%RUNTIME%\python-3.13.17-amd64.exe" /quiet InstallAllUsers=0 TargetDir="%RUNTIME%\python" Include_exe=1 Include_pip=1 Include_tcltk=1 Include_test=0 Include_launcher=0 PrependPath=0 AppendPath=0 Shortcuts=0
+    if errorlevel 1 goto :PYTHON_INSTALL_FAILED
+    if not exist "%RUNTIME%\python\python.exe" goto :PYTHON_INSTALL_FAILED
+    set "BASE_PYTHON=%RUNTIME%\python\python.exe"
+)
+
+REM 5. Create a local venv only when no valid one was found.
 if not defined PYTHON_EXE (
-    echo ERROR: Python 3 was not found.
-    echo Install Python 3.10-3.13 and enable "Add Python to PATH".
-    echo.
-    pause
-    exit /b 1
+    echo Creating CorridorKey project environment...
+    if not defined BASE_PYTHON goto :PYTHON_NOT_FOUND
+    "%BASE_PYTHON%" %BASE_ARGS% -m venv "%RUNTIME%\venv"
+    if errorlevel 1 goto :VENV_FAILED
+    set "PYTHON_EXE=%RUNTIME%\venv\Scripts\python.exe"
+)
+
+if not exist "%PYTHON_EXE%" goto :PYTHON_NOT_FOUND
+
+echo.
+echo Python selected:
+"%PYTHON_EXE%" --version
+if errorlevel 1 goto :PYTHON_NOT_FOUND
+
+echo.
+echo [2/5] Checking CorridorKey Python packages...
+set "NEED_SETUP=1"
+set "SETUP_PYTHON="
+if exist "%RUNTIME%\setup-v2.done" (
+    for /f "usebackq delims=" %%P in ("%RUNTIME%\setup-v2.done") do set "SETUP_PYTHON=%%P"
+    if /I "%SETUP_PYTHON%"=="%PYTHON_EXE%" (
+        "%PYTHON_EXE%" -c "import customtkinter, tkinterdnd2, PyOpenColorIO, numpy, cv2, transformers, timm, safetensors, huggingface_hub, einops, scipy, PIL, tqdm, utils3d" >nul 2>&1
+        if not errorlevel 1 set "NEED_SETUP=0"
+    )
+)
+if "%NEED_SETUP%"=="1" (
+    echo First-run or incomplete setup detected. Installing dependencies...
+    "%PYTHON_EXE%" -m ensurepip --upgrade >nul 2>&1
+    "%PYTHON_EXE%" -m pip install --upgrade pip
+    if errorlevel 1 goto :PIP_FAILED
+
+    REM Exclude the pinned VCS row; install that exact GitHub commit archive below.
+    if exist "%ROOT%requirements.txt" (
+        findstr /V /I /C:"utils3d @" "%ROOT%requirements.txt" > "%RUNTIME%\requirements_no_vcs.txt"
+        "%PYTHON_EXE%" -m pip install -r "%RUNTIME%\requirements_no_vcs.txt"
+        if errorlevel 1 goto :DEPENDENCIES_FAILED
+    ) else (
+        "%PYTHON_EXE%" -m pip install "numpy>=1.26,<2" "opencv-python>=4.11" "transformers>=4.57,<5" "timm>=1.0" "safetensors>=0.6" "huggingface-hub>=0.36" "einops>=0.8" "scipy>=1.16" "pillow>=11" "tqdm>=4.67"
+        if errorlevel 1 goto :DEPENDENCIES_FAILED
+    )
+
+    "%PYTHON_EXE%" -m pip install customtkinter "tkinterdnd2>=0.7.0" "opencolorio>=2.5,<2.7"
+    if errorlevel 1 goto :DEPENDENCIES_FAILED
+
+    "%PYTHON_EXE%" -m pip install "https://codeload.github.com/EasternJournalist/utils3d/zip/83bfa5bda008803f6521ce9547f94023b8afeddd"
+    if errorlevel 1 goto :DEPENDENCIES_FAILED
+    >"%RUNTIME%\setup-v2.done" echo %PYTHON_EXE%
+) else (
+    echo Existing dependency setup is verified. Skipping package downloads.
 )
 
 echo.
-echo Python version:
-"%PYTHON_EXE%" %PYTHON_ARGS% --version
-echo.
-
-REM Ensure pip is available.
-"%PYTHON_EXE%" %PYTHON_ARGS% -m pip --version >nul 2>&1
-if errorlevel 1 (
-    echo ERROR: pip is not available in this Python environment.
-    echo Run: python -m ensurepip --upgrade
-    echo.
-    pause
-    exit /b 1
+echo [3/5] Checking NVIDIA driver and CUDA PyTorch...
+set "NVIDIA_SMI="
+where nvidia-smi >nul 2>&1
+if not errorlevel 1 set "NVIDIA_SMI=nvidia-smi"
+if not defined NVIDIA_SMI if exist "%WINDIR%\System32\nvidia-smi.exe" set "NVIDIA_SMI=%WINDIR%\System32\nvidia-smi.exe"
+if not defined NVIDIA_SMI if exist "%ProgramFiles%\NVIDIA Corporation\NVSMI\nvidia-smi.exe" set "NVIDIA_SMI=%ProgramFiles%\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+if defined NVIDIA_SMI (
+    "%NVIDIA_SMI%" -L >nul 2>&1
+    if not errorlevel 1 (
+        "%PYTHON_EXE%" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >nul 2>&1
+        if errorlevel 1 (
+            echo NVIDIA driver detected. Installing the repository's tested CUDA 12.8 PyTorch build...
+            "%PYTHON_EXE%" -m pip install --upgrade --force-reinstall "torch==2.9.1" "torchvision==0.24.1" --index-url https://download.pytorch.org/whl/cu128
+            if errorlevel 1 echo WARNING: CUDA PyTorch setup failed. The GUI can still open, but AI rendering will not work until repaired.
+        ) else (
+            echo CUDA-enabled PyTorch is already working.
+        )
+    ) else (
+        echo NVIDIA driver query failed. CUDA package install skipped.
+    )
+) else (
+    echo No NVIDIA driver found. UI will open, but CUDA AI rendering needs an NVIDIA GPU and driver.
 )
-
-echo [2/4] Checking GUI dependencies...
-REM Install/check GUI dependencies.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import customtkinter" >nul 2>&1
-if errorlevel 1 (
-    echo Installing customtkinter...
-    "%PYTHON_EXE%" %PYTHON_ARGS% -m pip install customtkinter
-    if errorlevel 1 goto :INSTALL_FAILED
-)
-
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "from PIL import Image, ImageTk" >nul 2>&1
-if errorlevel 1 (
-    echo Installing Pillow...
-    "%PYTHON_EXE%" %PYTHON_ARGS% -m pip install Pillow
-    if errorlevel 1 goto :INSTALL_FAILED
-)
-
-REM NumPy + OpenCV are used for EXR preview and LUT processing.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import numpy, cv2" >nul 2>&1
-if errorlevel 1 (
-    echo Installing NumPy and OpenCV...
-    "%PYTHON_EXE%" %PYTHON_ARGS% -m pip install numpy opencv-python
-    if errorlevel 1 goto :INSTALL_FAILED
-)
-
-REM Install TkinterDnD2 for drag-and-drop support.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import tkinterdnd2" >nul 2>&1
-if errorlevel 1 (
-    echo Installing TkinterDnD2 for drag-and-drop...
-    "%PYTHON_EXE%" %PYTHON_ARGS% -m pip install --upgrade "tkinterdnd2>=0.7.0"
-    if errorlevel 1 goto :DND_INSTALL_FAILED
-)
-
-REM ACES CG v4 configuration requires OpenColorIO 2.5+.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import PyOpenColorIO as o; v=tuple(int(x) for x in o.GetVersion().split('.')[:2]); raise SystemExit(0 if v >= (2,5) else 1)" >nul 2>&1
-if errorlevel 1 (
-    echo Installing/updating OpenColorIO 2.5+...
-    "%PYTHON_EXE%" %PYTHON_ARGS% -m pip install --upgrade "opencolorio>=2.5,<2.7"
-    if errorlevel 1 goto :OCIO_INSTALL_FAILED
-)
-
-REM Verify OpenColorIO after installation.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import PyOpenColorIO as o; v=tuple(int(x) for x in o.GetVersion().split('.')[:2]); raise SystemExit(0 if v >= (2,5) else 1)" >nul 2>&1
-if errorlevel 1 goto :OCIO_INSTALL_FAILED
 
 echo.
-echo OpenColorIO version:
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import PyOpenColorIO as o; print(o.GetVersion())"
+echo [4/5] Checking FFmpeg...
+if not exist "%RUNTIME%\ffmpeg\bin\ffmpeg.exe" (
+    where ffmpeg >nul 2>&1
+    if errorlevel 1 (
+        echo FFmpeg is missing. Downloading a portable essentials build...
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $rt='%RUNTIME%'; $zip=Join-Path $rt 'ffmpeg-essentials.zip'; $extract=Join-Path $rt 'ffmpeg-extract'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $zip; if(Test-Path $extract){Remove-Item $extract -Recurse -Force}; Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force; $bin=(Get-ChildItem -Path $extract -Filter ffmpeg.exe -Recurse | Select-Object -First 1).DirectoryName; if(-not $bin){throw 'ffmpeg.exe was not in the downloaded archive'}; $dest=Join-Path $rt 'ffmpeg\bin'; New-Item -ItemType Directory -Path $dest -Force | Out-Null; Copy-Item -Path (Join-Path $bin '*') -Destination $dest -Recurse -Force; Remove-Item $zip -Force; Remove-Item $extract -Recurse -Force"
+        if errorlevel 1 (
+            echo WARNING: Portable FFmpeg setup failed. Add ffmpeg.exe to PATH before rendering.
+        )
+    )
+)
+if exist "%RUNTIME%\ffmpeg\bin\ffmpeg.exe" set "PATH=%RUNTIME%\ffmpeg\bin;%PATH%"
+
 echo.
-
-echo [3/4] Checking drag-and-drop support...
-REM Confirm drag-and-drop package is importable.
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import tkinterdnd2; print('TkinterDnD2: ready')" 
-if errorlevel 1 goto :DND_INSTALL_FAILED
-
-REM Confirm the application script exists.
+echo [5/5] Verifying CorridorKey files...
+"%PYTHON_EXE%" -c "import customtkinter, tkinterdnd2, PyOpenColorIO, numpy, cv2; print('GUI dependencies: READY')"
+if errorlevel 1 goto :DEPENDENCIES_FAILED
 if not exist "%ROOT%corridorkey_gui.py" (
-    echo ERROR: corridorkey_gui.py was not found beside this BAT file.
-    echo Expected: %ROOT%corridorkey_gui.py
-    echo.
+    echo ERROR: corridorkey_gui.py was not found in the project root.
     pause
     exit /b 1
 )
-
-echo.
-echo [4/4] Checking CorridorKey engine modules...
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import importlib.util; import corridorkey; assert importlib.util.find_spec('corridorkey.color_utils'); assert importlib.util.find_spec('corridorkey.video_io')" >nul 2>&1
+"%PYTHON_EXE%" -c "import importlib.util; import corridorkey; assert importlib.util.find_spec('corridorkey.color_utils'); assert importlib.util.find_spec('corridorkey.video_io')" >nul 2>&1
 if errorlevel 1 goto :ENGINE_IMPORT_FAILED
 
 echo.
-echo All startup checks passed.
-echo Starting CorridorKey...
+echo All setup checks passed. Starting CorridorKey...
+echo Model files can be installed from Queue Studio - Model Brain - Download Model.
 echo.
-"%PYTHON_EXE%" %PYTHON_ARGS% -u "%ROOT%corridorkey_gui.py"
+"%PYTHON_EXE%" -u "%ROOT%corridorkey_gui.py"
 set "ERR=%ERRORLEVEL%"
-
 echo.
 if not "%ERR%"=="0" (
-    echo ============================================================
-    echo CorridorKey stopped with error code %ERR%.
-    echo ============================================================
-    echo.
+    echo CorridorKey closed with error code %ERR%.
     pause
 ) else (
     echo CorridorKey closed normally.
@@ -177,43 +193,31 @@ if not "%ERR%"=="0" (
 endlocal
 exit /b %ERR%
 
-:OCIO_INSTALL_FAILED
-echo.
-echo ERROR: Could not install or verify OpenColorIO 2.5+.
-echo Check internet access, then run:
-echo python -m pip install --upgrade "opencolorio^>=2.5,^<2.7"
-echo.
-pause
-exit /b 1
-
-:DND_INSTALL_FAILED
-echo.
-echo ERROR: Could not install or load TkinterDnD2.
-echo Check internet access, then run:
-echo python -m pip install --upgrade "tkinterdnd2^>=0.7.0"
-echo.
-pause
-exit /b 1
-
-:INSTALL_FAILED
-echo.
-echo ERROR: Could not install a required GUI package.
-echo Check internet access and Python pip configuration.
-echo.
-pause
-exit /b 1
-
-
+:PYTHON_DOWNLOAD_FAILED
+echo ERROR: Could not download Python from python.org. Check internet access / proxy settings.
+goto :FAIL
+:PYTHON_INSTALL_FAILED
+echo ERROR: The local Python installer did not complete.
+goto :FAIL
+:PYTHON_NOT_FOUND
+echo ERROR: No compatible Python 3.10-3.13 interpreter is available.
+goto :FAIL
+:VENV_FAILED
+echo ERROR: Could not create the project virtual environment.
+goto :FAIL
+:PIP_FAILED
+echo ERROR: pip could not be prepared or upgraded.
+goto :FAIL
+:DEPENDENCIES_FAILED
+echo ERROR: One or more CorridorKey packages could not be installed.
+echo Check internet access. Existing project files and model folders were not deleted.
+goto :FAIL
 :ENGINE_IMPORT_FAILED
-echo.
-echo ERROR: CorridorKey backend modules could not be imported.
-echo Check that these files are inside the corridorkey folder:
-echo   corridorkey\__init__.py
-echo   corridorkey\color_utils.py
-echo   corridorkey\video_io.py
-echo   corridorkey\runtime.py
-echo.
-echo Do not copy video_io.py over corridorkey_gui.py.
+echo ERROR: CorridorKey engine modules could not be imported.
+echo Confirm corridorkey\__init__.py, color_utils.py and video_io.py are in the project package.
+goto :FAIL
+:FAIL
 echo.
 pause
+endlocal
 exit /b 1
