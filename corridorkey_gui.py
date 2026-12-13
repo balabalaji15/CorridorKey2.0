@@ -5634,7 +5634,7 @@ class App(ctk.CTk):
         self.omnitrix_media_label = None
         self.b_quick_tour = self._pill(head, "Quick Tour", self._show_feature_tour, 86)
         self.b_quick_tour.grid(row=0, column=6, padx=(0, 7), sticky="e")
-        self.b_preferences = self._pill(head, "⚙ Preferences", self._open_preferences, 116)
+        self.b_preferences = self._pill(head, "⚙ Settings", self._open_preferences, 116)
         self.b_preferences.grid(row=0, column=7, padx=(0, 8), sticky="e")
         self.b_factory_reset = self._pill(head, "Factory Reset", self._factory_reset, 106)
         self.b_factory_reset.configure(text_color=RED)
@@ -6004,7 +6004,7 @@ class App(ctk.CTk):
         self.omnitrix_media_label = None
         self.b_quick_tour = self._pill(head, "Quick Tour", self._show_feature_tour, 86)
         self.b_quick_tour.grid(row=0, column=6, padx=(0, 7), sticky="e")
-        self.b_preferences = self._pill(head, "⚙ Preferences", self._open_preferences, 116)
+        self.b_preferences = self._pill(head, "⚙ Settings", self._open_preferences, 116)
         self.b_preferences.grid(row=0, column=7, padx=(0, 8), sticky="e")
         self.b_factory_reset = self._pill(head, "Factory Reset", self._factory_reset, 106)
         self.b_factory_reset.configure(text_color=RED)
@@ -6381,7 +6381,7 @@ class App(ctk.CTk):
         self.omnitrix_media_label = None
         self.b_quick_tour = self._pill(head, "Quick Tour", self._show_feature_tour, 86)
         self.b_quick_tour.grid(row=0, column=6, padx=(0, 7), sticky="e")
-        self.b_preferences = self._pill(head, "⚙ Preferences", self._open_preferences, 116)
+        self.b_preferences = self._pill(head, "⚙ Settings", self._open_preferences, 116)
         self.b_preferences.grid(row=0, column=7, padx=(0, 8), sticky="e")
         self.b_factory_reset = self._pill(head, "Factory Reset", self._factory_reset, 106)
         self.b_factory_reset.configure(text_color=RED)
@@ -6914,7 +6914,7 @@ class App(ctk.CTk):
         self.omnitrix_media_label = None
         self.b_quick_tour = self._pill(head, "Quick Tour", self._show_feature_tour, 86)
         self.b_quick_tour.grid(row=0, column=4, padx=(0, 7), sticky="e")
-        self.b_preferences = self._pill(head, "⚙ Preferences", self._open_preferences, 116)
+        self.b_preferences = self._pill(head, "⚙ Settings", self._open_preferences, 116)
         self.b_preferences.grid(row=0, column=5, padx=(0, 8), sticky="e")
         self.b_factory_reset = self._pill(head, "Factory Reset", self._factory_reset, 106)
         self.b_factory_reset.configure(text_color=RED)
@@ -8534,7 +8534,7 @@ class App(ctk.CTk):
                 pass
         win = ctk.CTkToplevel(self)
         self._preferences_window = win
-        win.title("CorridorKey — Preferences")
+        win.title("CorridorKey — Settings")
         win.geometry("700x800")
         win.minsize(620, 660)
         win.transient(self)
@@ -8546,7 +8546,7 @@ class App(ctk.CTk):
         header = ctk.CTkFrame(win, fg_color=CARD, corner_radius=0, height=76)
         header.grid(row=0, column=0, sticky="ew")
         header.grid_propagate(False)
-        ctk.CTkLabel(header, text="Preferences", font=self.f_title, text_color=TEXT
+        ctk.CTkLabel(header, text="Settings", font=self.f_title, text_color=TEXT
                      ).pack(anchor="w", padx=20, pady=(10, 0))
         ctk.CTkLabel(header, text="Interface, color management, Sony LUTs, performance and preview cache", font=self.f_small,
                      text_color=SUBTLE).pack(anchor="w", padx=22, pady=(0, 8))
@@ -8832,6 +8832,32 @@ class App(ctk.CTk):
             text=f"Active: {_PREVIEW_CACHE_DIR}  ·  Limit: {int(_PREVIEW_CACHE_MAX_BYTES / (1024 * 1024))} MB",
             font=self.f_small, text_color=SUBTLE, wraplength=530, justify="left")
         self.pref_cache_status.grid(row=6, column=0, columnspan=3, sticky="w", padx=16, pady=(0, 12))
+
+        model_card = ctk.CTkFrame(body, fg_color=CARD, corner_radius=14, border_width=1,
+                                  border_color=SEP)
+        model_card.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        model_card.grid_columnconfigure(0, weight=1)
+        section_heading(
+            model_card, "Model downloads",
+            "Download the CorridorKey AI checkpoint and foundation models only when you are ready to use AI rendering. The interface opens normally without these files.")
+        missing_models = self._missing_model_assets()
+        model_status = (
+            "All required model files are present."
+            if not missing_models else
+            f"{len(missing_models)} model component(s) need downloading. Model files are optional until you want to run AI rendering.")
+        self.pref_model_download_status = ctk.CTkLabel(
+            model_card, text=model_status, font=self.f_small, text_color=SUBTLE,
+            wraplength=540, justify="left")
+        self.pref_model_download_status.grid(
+            row=2, column=0, sticky="w", padx=16, pady=(0, 10))
+        self.pref_model_download_button = ctk.CTkButton(
+            model_card, text="Download Models", command=self._start_model_download,
+            width=156, height=34, corner_radius=17, fg_color=ACCENT,
+            hover_color=ACCENT_HOVER, text_color=ON_ACCENT)
+        self.pref_model_download_button.grid(
+            row=3, column=0, sticky="w", padx=16, pady=(0, 14))
+        if getattr(self, "_model_download_running", False):
+            self.pref_model_download_button.configure(text="Downloading…", state="disabled")
 
         ctk.CTkLabel(body,
                      text="Preview GPU acceleration is used only for eligible preview interactions. Render/task acceleration is controlled separately. Factory Reset is available in the top toolbar.",
@@ -11637,7 +11663,7 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                      text_color=TEXT, wraplength=470, justify="left").pack(anchor="w", padx=18)
         ctk.CTkLabel(win, text=self._ocio_status, font=self.f_small,
                      text_color=SUBTLE, wraplength=470, justify="left").pack(anchor="w", padx=18, pady=(10, 12))
-        ctk.CTkButton(win, text="Open Preferences", command=lambda: (win.destroy(), self._open_preferences()),
+        ctk.CTkButton(win, text="Open Settings", command=lambda: (win.destroy(), self._open_preferences()),
                       width=150, height=32, corner_radius=16, fg_color=ACCENT,
                       hover_color=ACCENT_HOVER, text_color=ON_ACCENT).pack(anchor="e", padx=18, pady=(0, 14))
 
@@ -13334,14 +13360,10 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             text="Live render pipeline  ·  stage activity from process logs and overall progress",
             font=self.f_small, text_color=SUBTLE, anchor="w").grid(
                 row=1, column=0, sticky="nw", padx=(14, 0), pady=(2, 0))
-        self.b_model_brain_download = self._pill(
-            header, "Download Model", self._start_model_download, 132)
-        self.b_model_brain_download.grid(
-            row=0, column=1, rowspan=2, sticky="e", padx=(8, 5))
         self.l_model_brain_state = ctk.CTkLabel(
             header, text="IDLE  ·  WAITING FOR RENDER", font=self.f_head,
             text_color=SUBTLE, fg_color=FIELD, corner_radius=9, padx=12, pady=7)
-        self.l_model_brain_state.grid(row=0, column=2, rowspan=2, sticky="e", padx=(5, 2))
+        self.l_model_brain_state.grid(row=0, column=1, rowspan=2, sticky="e", padx=(8, 2))
 
         content = ctk.CTkFrame(pg, fg_color="transparent")
         content.grid(row=1, column=0, sticky="nsew")
@@ -13419,13 +13441,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             row=6, column=0, sticky="nsew", padx=11, pady=(0, 11))
         self.model_brain_events_box.configure(state="disabled")
         self._model_brain_refresh(force=True)
-        # Offer the first-run model download only after the Model Brain UI exists.
-        # The large (multi-GB) assets are never downloaded silently in the background.
-        if not hasattr(self, "_model_download_prompted_session"):
-            self._model_download_prompted_session = False
         if not hasattr(self, "_model_download_running"):
             self._model_download_running = False
-        self.after(900, self._maybe_offer_model_download)
 
     def _model_asset_paths(self) -> dict[str, Path]:
         """Return model paths required by corridorkey.runtime.RuntimePaths."""
@@ -13462,45 +13479,22 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 missing.append(str(paths[label].relative_to(ROOT)).replace("\\", "/"))
         return missing
 
-    def _maybe_offer_model_download(self) -> None:
-        """Offer a first-run download when required runtime files are absent."""
-        if getattr(self, "_model_download_prompted_session", False):
-            return
-        missing = self._missing_model_assets()
-        if not missing:
-            return
-        self._model_download_prompted_session = True
-        detail = "\n".join(f"  • {item}" for item in missing[:5])
-        answer = messagebox.askyesno(
-            "CorridorKey model files are missing",
-            "This computer does not have all CorridorKey model files yet.\n\n"
-            "Download the missing files now? The download is several GB and requires an internet connection.\n\n"
-            "Files will be saved inside this project in the weights\\ and vfms\\ folders.\n\n"
-            + detail,
-            parent=self)
-        if answer:
-            self._start_model_download()
-        else:
-            self._append(
-                "[Model Setup] Model files are not installed. Use Model Brain → Download Model whenever you are ready.",
-                tag="dim")
-
     def _start_model_download(self) -> None:
-        """Download the CorridorKey checkpoint and its frozen foundation models."""
+        """Prepare the render runtime and download model files on explicit user request."""
         if getattr(self, "_model_download_running", False):
             return
         if getattr(self, "running", False):
             messagebox.showwarning(
                 "Render in progress",
-                "Stop the active render before downloading or repairing model files.",
+                "Stop the active render before preparing or downloading model files.",
                 parent=self)
             return
-        script = ROOT / "scripts" / "download_weights.py"
+        script = ROOT / "scripts" / "setup_and_download_models.py"
         if not script.is_file():
             messagebox.showerror(
-                "Model downloader not found",
-                "The project is missing scripts\\download_weights.py.\n\n"
-                "Restore the scripts folder from the CorridorKey repository, then try again.",
+                "Model setup helper not found",
+                "The project is missing scripts\\setup_and_download_models.py.\\n\\n"
+                "Update the scripts folder from the CorridorKey 2.1.2 branch, then try again.",
                 parent=self)
             return
         missing = self._missing_model_assets()
@@ -13517,24 +13511,28 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         if free_gb is not None and free_gb < 8:
             proceed = messagebox.askyesno(
                 "Low disk space",
-                f"Only {free_gb:.1f} GB is free on this drive. The complete model set needs several GB and may need extra temporary space.\n\nContinue anyway?",
+                f"Only {free_gb:.1f} GB is free on this drive. The complete model set needs several GB and may need extra temporary space.\\n\\nContinue anyway?",
                 parent=self)
             if not proceed:
                 return
         self._model_download_running = True
         try:
-            self.b_model_brain_download.configure(text="Downloading…", state="disabled")
+            if getattr(self, "pref_model_download_button", None) is not None:
+                self.pref_model_download_button.configure(text="Preparing…", state="disabled")
+            if getattr(self, "pref_model_download_status", None) is not None:
+                self.pref_model_download_status.configure(
+                    text="Preparing render dependencies and downloading model files…")
         except Exception:
             pass
         self._append(
-            "[Model Setup] Downloading CorridorKey weights and foundation models into weights/ and vfms/. Keep CorridorKey open.",
+            "[Model Setup] Preparing render dependencies, then downloading the CorridorKey checkpoint and foundation models into weights/ and vfms/. Keep CorridorKey open.",
             tag="head")
         threading.Thread(
             target=self._model_download_worker,
             args=(script,), daemon=True, name="CorridorKeyModelDownloader").start()
 
     def _model_download_worker(self, script: Path) -> None:
-        """Run the repository downloader off the Tk thread and stream its log."""
+        """Run the opt-in model/runtime setup off the Tk thread and stream its log."""
         command = [sys.executable, "-u", str(script), "--package_root", str(ROOT)]
         try:
             env = os.environ.copy()
@@ -13547,38 +13545,51 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             if proc.stdout is not None:
                 for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
+                    line = raw_line.rstrip("\\r\\n")
                     if line:
-                        self.msgs.put(("line", f"[Model Download] {line}", "dim"))
+                        self.msgs.put(("line", f"[Model Setup] {line}", "dim"))
             code = proc.wait()
             self.msgs.put(("model_download_finished", int(code)))
         except Exception as exc:
-            self.msgs.put(("line", f"[Model Download] {type(exc).__name__}: {exc}", "err"))
+            self.msgs.put(("line", f"[Model Setup] {type(exc).__name__}: {exc}", "err"))
             self.msgs.put(("model_download_finished", -1))
 
     def _handle_model_download_finished(self, code: int) -> None:
         self._model_download_running = False
         try:
-            self.b_model_brain_download.configure(text="Download Model", state="normal")
+            if getattr(self, "pref_model_download_button", None) is not None:
+                self.pref_model_download_button.configure(text="Download Models", state="normal")
         except Exception:
             pass
         missing = self._missing_model_assets()
         if code == 0 and not missing:
+            try:
+                if getattr(self, "pref_model_download_status", None) is not None:
+                    self.pref_model_download_status.configure(
+                        text="Models downloaded. Render dependencies are prepared.")
+            except Exception:
+                pass
             self._append(
-                "[Model Setup] Download complete. All required model files are present in weights/ and vfms/.",
+                "[Model Setup] Runtime dependencies and all required model files are ready in weights/ and vfms/.",
                 tag="ok")
             messagebox.showinfo(
                 "CorridorKey models ready",
-                "The model files have been downloaded and saved in the project weights\\ and vfms\\ folders. Restart is not required.",
+                "The model files are saved in the project weights\\ and vfms\\ folders. Restart is not required.",
                 parent=self)
         else:
-            details = "\n".join(missing[:8]) if missing else "The downloader returned a non-zero exit code."
+            try:
+                if getattr(self, "pref_model_download_status", None) is not None:
+                    self.pref_model_download_status.configure(
+                        text="Setup or download did not finish. See the Log panel for details.")
+            except Exception:
+                pass
+            details = "\\n".join(missing[:8]) if missing else "The setup helper returned a non-zero exit code."
             self._append(
-                f"[Model Setup] Download did not complete (exit code {code}). Missing: {details}",
+                f"[Model Setup] Setup/download did not complete (exit code {code}). Missing: {details}",
                 tag="err")
             messagebox.showerror(
-                "Model download incomplete",
-                "CorridorKey could not verify every required model file. Check the Model Brain Process Events / Log panel and internet access.\n\n"
+                "Model setup incomplete",
+                "CorridorKey could not complete model setup. Check the Log panel and internet access.\\n\\n"
                 + details,
                 parent=self)
 
