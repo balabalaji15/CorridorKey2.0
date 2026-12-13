@@ -13489,6 +13489,12 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         """Download the CorridorKey checkpoint and its frozen foundation models."""
         if getattr(self, "_model_download_running", False):
             return
+        if getattr(self, "running", False):
+            messagebox.showwarning(
+                "Render in progress",
+                "Stop the active render before downloading or repairing model files.",
+                parent=self)
+            return
         script = ROOT / "scripts" / "download_weights.py"
         if not script.is_file():
             messagebox.showerror(
