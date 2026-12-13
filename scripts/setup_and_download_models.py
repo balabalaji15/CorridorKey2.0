@@ -1,43 +1,41 @@
 #!/usr/bin/env python3
-"""Opt-in CorridorKey runtime preparation and model downloader.
+"""Opt-in CorridorKey engine/bootstrap and model downloader.
 
-This helper is deliberately called only from Settings > Model downloads.
-The desktop UI does not need Transformers, PyTorch, the large model weights,
-FFmpeg, or OpenColorIO to open.
+In the PyInstaller distribution this runs as CorridorKeySetup.exe (console app).
+It installs a project-local Python 3.12 environment only after the user chooses
+Settings > Model downloads > Download Models. The main GUI stays self-contained
+and does not need a system Python installation.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
+import urllib.request
 from pathlib import Path
 
+PYTHON_VERSION = "3.12.10"
+PYTHON_INSTALLER_URL = (
+    f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
+    f"python-{PYTHON_VERSION}-amd64.exe"
+)
 UTILS3D_ARCHIVE = (
     "https://codeload.github.com/EasternJournalist/utils3d/zip/"
     "83bfa5bda008803f6521ce9547f94023b8afeddd"
 )
 
 
-def run_step(title: str, command: list[str], *, cwd: Path, env=None,
-             optional: bool = False) -> bool:
+def stream_command(title: str, command: list[str], *, cwd: Path,
+                   optional: bool = False, env=None) -> bool:
     print(f"\n=== {title} ===", flush=True)
     print("$ " + subprocess.list2cmdline(command), flush=True)
     try:
         proc = subprocess.Popen(
-            command,
-            cwd=str(cwd),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
+            command, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            errors="replace", bufsize=1)
         assert proc.stdout is not None
         for line in proc.stdout:
             print(line.rstrip("\r\n"), flush=True)
@@ -45,16 +43,87 @@ def run_step(title: str, command: list[str], *, cwd: Path, env=None,
     except Exception as exc:
         print(f"[ERROR] {type(exc).__name__}: {exc}", flush=True)
         code = -1
-
     if code == 0:
         print(f"[OK] {title}", flush=True)
         return True
-    label = "WARNING" if optional else "ERROR"
-    print(f"[{label}] {title} failed with exit code {code}.", flush=True)
+    print(f"[{'WARNING' if optional else 'ERROR'}] {title} failed with exit code {code}.", flush=True)
     return optional
 
 
-def install_engine_requirements(root: Path, runtime_dir: Path) -> None:
+def python_compatible(command: list[str]) -> bool:
+    try:
+        result = subprocess.run(
+            command + ["-c", "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False, timeout=15)
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
+    """Create/reuse a project-local venv; install Python locally if required."""
+    venv_python = runtime_dir / "venv" / "Scripts" / "python.exe"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    if venv_python.is_file() and python_compatible([str(venv_python)]):
+        print(f"[Python] Reusing project engine interpreter: {venv_python}", flush=True)
+        return venv_python
+
+    # Source-mode installs can reuse the active Python when it is compatible.
+    if not getattr(sys, "frozen", False) and python_compatible([sys.executable]):
+        base_command = [sys.executable]
+    else:
+        local_python = runtime_dir / "python312" / "python.exe"
+        if local_python.is_file() and python_compatible([str(local_python)]):
+            base_command = [str(local_python)]
+        else:
+            launcher = shutil.which("py")
+            system_python = shutil.which("python")
+            if launcher and python_compatible([launcher, "-3.12"]):
+                base_command = [launcher, "-3.12"]
+            elif system_python and python_compatible([system_python]):
+                base_command = [system_python]
+            else:
+                if os.name != "nt":
+                    raise RuntimeError("Automatic Python bootstrap currently supports Windows x64 only.")
+                installer = runtime_dir / f"python-{PYTHON_VERSION}-amd64.exe"
+                local_python.parent.mkdir(parents=True, exist_ok=True)
+                if not installer.is_file():
+                    print(f"[Python] Downloading official Python {PYTHON_VERSION} installer...", flush=True)
+                    urllib.request.urlretrieve(PYTHON_INSTALLER_URL, installer)
+                print("[Python] Installing private Python into the CorridorKey project folder...", flush=True)
+                result = subprocess.run(
+                    [str(installer), "/quiet", "InstallAllUsers=0",
+                     f"TargetDir={local_python.parent}", "Include_exe=1",
+                     "Include_pip=1", "Include_tcltk=1", "Include_test=0",
+                     "Include_launcher=0", "PrependPath=0", "AppendPath=0",
+                     "Shortcuts=0"],
+                    cwd=str(root), check=False)
+                if result.returncode != 0 or not local_python.is_file():
+                    raise RuntimeError(
+                        f"Python {PYTHON_VERSION} private installation failed (exit code {result.returncode}).")
+                base_command = [str(local_python)]
+
+    venv_dir = runtime_dir / "venv"
+    if venv_dir.exists():
+        print("[Python] Rebuilding an incomplete project virtual environment...", flush=True)
+        shutil.rmtree(venv_dir, ignore_errors=True)
+    command = base_command + ["-m", "venv", str(venv_dir)]
+    if not stream_command("Create CorridorKey engine environment", command, cwd=root):
+        raise RuntimeError("Could not create the project-local Python environment.")
+    if not venv_python.is_file():
+        raise RuntimeError(f"Python virtual environment was not created: {venv_python}")
+    return venv_python
+
+
+def pip_step(python: Path, title: str, args: list[str], root: Path,
+             optional: bool = False) -> bool:
+    return stream_command(title, [str(python), "-m", "pip", *args],
+                          cwd=root, optional=optional)
+
+
+def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> None:
     requirements = root / "requirements.txt"
     if not requirements.is_file():
         raise FileNotFoundError(f"Missing {requirements}")
@@ -62,47 +131,49 @@ def install_engine_requirements(root: Path, runtime_dir: Path) -> None:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     filtered = runtime_dir / "requirements-model-runtime.txt"
     lines = requirements.read_text(encoding="utf-8").splitlines()
-    lines = [
-        line for line in lines
-        if not line.strip().lower().startswith("utils3d @")
-    ]
+    lines = [line for line in lines
+             if not line.strip().lower().startswith("utils3d @")]
     filtered.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     modules = (
-        "transformers", "timm", "safetensors", "huggingface_hub",
+        "torch", "transformers", "timm", "safetensors", "huggingface_hub",
         "einops", "scipy", "numpy", "cv2",
     )
-    missing_modules = [
-        name for name in modules
-        if importlib.util.find_spec(name) is None
-    ]
-    if missing_modules:
-        print(
-            "[Dependencies] Missing engine modules: " + ", ".join(missing_modules),
-            flush=True,
-        )
-        if not run_step(
-            "Install CorridorKey render dependencies",
-            [sys.executable, "-m", "pip", "install", "--only-binary=numpy",
-             "-r", str(filtered)],
-            cwd=root,
-        ):
-            raise RuntimeError("The CorridorKey render requirements could not be installed.")
+    check_code = (
+        "import importlib.util,sys; "
+        f"names={modules!r}; "
+        "missing=[n for n in names if importlib.util.find_spec(n) is None]; "
+        "print('Missing engine modules:', ', '.join(missing) if missing else 'none'); "
+        "raise SystemExit(1 if missing else 0)"
+    )
+    installed = subprocess.run(
+        [str(python), "-c", check_code], cwd=str(root),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", check=False)
+    print(installed.stdout or "", end="", flush=True)
+    if installed.returncode != 0:
+        if not pip_step(python, "Install prebuilt NumPy 1.26.4 wheel",
+                        ["install", "--only-binary=numpy", "numpy==1.26.4"], root):
+            raise RuntimeError("NumPy wheel could not be installed.")
+        if not pip_step(python, "Install CorridorKey render requirements",
+                        ["install", "--only-binary=numpy", "-r", str(filtered)], root):
+            raise RuntimeError("CorridorKey render dependencies could not be installed.")
     else:
         print("[Dependencies] Render Python packages are already installed.", flush=True)
 
-    if importlib.util.find_spec("utils3d") is None:
-        if not run_step(
-            "Install pinned utils3d dependency",
-            [sys.executable, "-m", "pip", "install", UTILS3D_ARCHIVE],
-            cwd=root,
-        ):
+    utils_check = subprocess.run(
+        [str(python), "-c",
+         "import importlib.util,sys; raise SystemExit(0 if importlib.util.find_spec('utils3d') else 1)"],
+        cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if utils_check.returncode != 0:
+        if not pip_step(python, "Install the repository-pinned utils3d dependency",
+                        ["install", UTILS3D_ARCHIVE], root):
             raise RuntimeError("The pinned utils3d dependency could not be installed.")
     else:
-        print("[Dependencies] Pinned utils3d dependency is already installed.", flush=True)
+        print("[Dependencies] Pinned utils3d is already installed.", flush=True)
 
 
-def has_nvidia_driver() -> bool:
+def find_nvidia_smi() -> str | None:
     candidates = [
         shutil.which("nvidia-smi"),
         str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "nvidia-smi.exe"),
@@ -115,42 +186,37 @@ def has_nvidia_driver() -> bool:
         try:
             result = subprocess.run(
                 [candidate, "-L"], stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, check=False, timeout=10,
-            )
+                stderr=subprocess.DEVNULL, check=False, timeout=10)
             if result.returncode == 0:
-                return True
+                return candidate
         except (OSError, subprocess.SubprocessError):
             continue
-    return False
+    return None
 
 
-def prepare_cuda_torch(root: Path) -> None:
-    if not has_nvidia_driver():
+def prepare_cuda_torch(root: Path, python: Path) -> None:
+    smi = find_nvidia_smi()
+    if not smi:
         print(
-            "\n[GPU] No working NVIDIA driver was detected. Model files can still "
-            "be downloaded, but CorridorKey AI inference requires a compatible "
-            "NVIDIA CUDA GPU and driver.",
-            flush=True,
-        )
+            "\n[GPU] No working NVIDIA driver was detected. Model files can still be "
+            "downloaded, but AI inference requires a supported NVIDIA CUDA GPU and driver.",
+            flush=True)
         return
 
     check = subprocess.run(
-        [sys.executable, "-c",
+        [str(python), "-c",
          "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-    )
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     if check.returncode == 0:
-        print("\n[GPU] CUDA-enabled PyTorch is already available.", flush=True)
+        print("\n[GPU] CUDA-enabled PyTorch is already working.", flush=True)
         return
 
-    run_step(
-        "Install tested CUDA 12.8 PyTorch runtime",
-        [sys.executable, "-m", "pip", "install", "--upgrade",
+    pip_step(
+        python, "Install tested CUDA 12.8 PyTorch runtime",
+        ["install", "--upgrade", "--force-reinstall",
          "torch==2.9.1", "torchvision==0.24.1",
          "--index-url", "https://download.pytorch.org/whl/cu128"],
-        cwd=root,
-        optional=True,
-    )
+        root, optional=True)
 
 
 def prepare_ffmpeg(root: Path) -> None:
@@ -160,13 +226,12 @@ def prepare_ffmpeg(root: Path) -> None:
         print("\n[FFmpeg] FFmpeg is already available.", flush=True)
         return
     if os.name != "nt":
-        print("\n[FFmpeg] FFmpeg is missing. Install it separately before video rendering.", flush=True)
+        print("\n[FFmpeg] Install FFmpeg separately before video rendering.", flush=True)
         return
 
-    print("\n=== Optional FFmpeg setup ===", flush=True)
     powershell = shutil.which("powershell") or shutil.which("pwsh")
     if not powershell:
-        print("[WARNING] PowerShell was not found; install FFmpeg separately for video rendering.", flush=True)
+        print("[WARNING] PowerShell not found; install FFmpeg separately.", flush=True)
         return
 
     runtime = root / ".corridorkey_runtime"
@@ -191,8 +256,7 @@ def prepare_ffmpeg(root: Path) -> None:
         result = subprocess.run(
             [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-Command", command_text],
-            cwd=str(root), check=False,
-        )
+            cwd=str(root), check=False)
         if result.returncode == 0 and local_exe.is_file():
             print(f"[OK] FFmpeg installed in {local_bin}", flush=True)
         else:
@@ -203,29 +267,38 @@ def prepare_ffmpeg(root: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package_root", default=str(Path(__file__).resolve().parents[1]))
+    parser.add_argument("--package_root", required=True)
     args = parser.parse_args()
 
     root = Path(args.package_root).resolve()
     if not (root / "corridorkey_gui.py").is_file():
-        print(f"[ERROR] {root} does not look like a CorridorKey project root.", flush=True)
+        print(f"[ERROR] {root} does not look like a CorridorKey distribution.", flush=True)
+        return 2
+    if not (root / "infer.py").is_file():
+        print(f"[ERROR] Render entry point not found: {root / 'infer.py'}", flush=True)
         return 2
 
     runtime_dir = root / ".corridorkey_runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
     free_gb = shutil.disk_usage(root).free / (1024 ** 3)
     print(f"Project: {root}", flush=True)
     print(f"Free disk space: {free_gb:.1f} GB", flush=True)
     if free_gb < 8:
-        print("[ERROR] At least 8 GB free disk space is recommended before model setup.", flush=True)
+        print("[ERROR] At least 8 GB free space is recommended before model setup.", flush=True)
         return 3
 
     try:
-        install_engine_requirements(root, runtime_dir)
+        engine_python = ensure_engine_python(root, runtime_dir)
+        stream_command(
+            "Upgrade pip in the project environment",
+            [str(engine_python), "-m", "pip", "install", "--upgrade", "pip"],
+            cwd=root)
+        install_engine_requirements(root, runtime_dir, engine_python)
     except Exception as exc:
-        print(f"[ERROR] Could not prepare Python render dependencies: {exc}", flush=True)
+        print(f"[ERROR] Could not prepare Python render dependencies: {type(exc).__name__}: {exc}", flush=True)
         return 4
 
-    prepare_cuda_torch(root)
+    prepare_cuda_torch(root, engine_python)
     prepare_ffmpeg(root)
 
     downloader = root / "scripts" / "download_weights.py"
@@ -233,18 +306,16 @@ def main() -> int:
         print(f"[ERROR] Model downloader not found: {downloader}", flush=True)
         return 5
 
-    ok = run_step(
+    if not stream_command(
         "Download CorridorKey checkpoint and foundation models",
-        [sys.executable, "-u", str(downloader), "--package_root", str(root)],
-        cwd=root,
-    )
-    if not ok:
+        [str(engine_python), "-u", str(downloader), "--package_root", str(root)],
+        cwd=root):
         return 6
 
-    print("\n[COMPLETE] Model assets are saved in the project weights/ and vfms/ folders.", flush=True)
-    if not has_nvidia_driver():
-        print("[NOTE] Model files are ready, but AI rendering still needs NVIDIA CUDA hardware and its driver.", flush=True)
-    print("[COMPLETE] You can close Settings and continue using CorridorKey.", flush=True)
+    print("\n[COMPLETE] Model assets are saved under the project's weights/ and vfms/ folders.", flush=True)
+    if not find_nvidia_smi():
+        print("[NOTE] The models are downloaded, but AI rendering needs a supported NVIDIA GPU and driver.", flush=True)
+    print("[COMPLETE] Return to CorridorKey. The AI engine is ready for its preflight check.", flush=True)
     return 0
 
 
