@@ -36,6 +36,7 @@ for source, destination in (
     ("corridorkey", "corridorkey"),
     ("third_party/MoGe", "third_party/MoGe"),
     ("scripts/download_weights.py", "scripts"),
+    ("scripts/setup_and_download_models.py", "scripts"),
     ("resources", "resources"),
     ("weights/.gitkeep", "weights"),
     ("vfms/cradio/.gitkeep", "vfms/cradio"),
