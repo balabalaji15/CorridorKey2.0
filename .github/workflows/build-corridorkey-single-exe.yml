@@ -97,10 +97,19 @@ jobs:
           if ((Get-Item $exe).Length -lt 30000000) {
             throw "Single EXE is unexpectedly small; the app payload may not be embedded."
           }
+          $marker = Join-Path $env:RUNNER_TEMP "corridorkey-portable-self-test.txt"
+          if (Test-Path $marker) { Remove-Item $marker -Force }
+          $env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER = $marker
           & $exe --self-test
-          if ($LASTEXITCODE -ne 0) {
-            throw "Single EXE embedded-payload self-test failed with exit code $LASTEXITCODE."
+          Remove-Item Env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER -ErrorAction SilentlyContinue
+          if (-not (Test-Path $marker)) {
+            throw "Single EXE did not write its embedded-payload self-test marker."
           }
+          $selfTestResult = Get-Content -Raw $marker
+          if ($selfTestResult -ne "OK") {
+            throw "Single EXE embedded-payload self-test failed: $selfTestResult"
+          }
+          Remove-Item $marker -Force
 
       - name: Create ZIP containing one EXE only
         shell: pwsh
