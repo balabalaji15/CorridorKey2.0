@@ -33,7 +33,7 @@ if exist "%ROOT%venv\Scripts\python.exe" (
 
 REM 2. Reuse the dedicated automatic-setup venv if it is valid.
 if not defined PYTHON_EXE if exist "%RUNTIME%\venv\Scripts\python.exe" (
-    "%RUNTIME%\venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+    "%RUNTIME%\venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)" >nul 2>&1
     if not errorlevel 1 (
         set "PYTHON_EXE=%RUNTIME%\venv\Scripts\python.exe"
         echo [1/5] Reusing the CorridorKey local venv.
@@ -44,7 +44,7 @@ REM 3. If no usable venv exists, find a compatible base interpreter.
 if not defined PYTHON_EXE (
     where python >nul 2>&1
     if not errorlevel 1 (
-        python -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+        python -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)" >nul 2>&1
         if not errorlevel 1 set "BASE_PYTHON=python"
     )
 )
