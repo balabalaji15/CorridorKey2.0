@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - v2.2-exe-edition
+      - v2.5-native-windows-architecture
     paths:
       - "CorridorKey.spec"
       - "requirements-exe-build.txt"
