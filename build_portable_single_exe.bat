@@ -50,7 +50,7 @@ if not exist "dist\CorridorKey_Portable.exe" goto :SINGLE_EXE_FAILED
 
 echo.
 echo [3/3] Checking the single EXE's embedded payload...
-"dist\CorridorKey_Portable.exe" --self-test
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$marker=Join-Path $env:TEMP 'corridorkey-portable-self-test.txt'; if(Test-Path $marker){Remove-Item $marker -Force}; $env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER=$marker; $p=Start-Process -FilePath (Resolve-Path 'dist\\CorridorKey_Portable.exe').Path -ArgumentList '--self-test' -Wait -PassThru; Remove-Item Env:CORRIDORKEY_PORTABLE_SELFTEST_MARKER -ErrorAction SilentlyContinue; if(-not(Test-Path $marker)){exit 1}; $result=Get-Content -Raw $marker; Remove-Item $marker -Force; if($result -ne 'OK'){Write-Error $result; exit 1}"
 if errorlevel 1 goto :SELF_TEST_FAILED
 
 echo.
