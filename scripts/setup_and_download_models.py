@@ -135,8 +135,10 @@ def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> 
              if not line.strip().lower().startswith("utils3d @")]
     filtered.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # Torch is intentionally optional here. Model files can be downloaded on
+    # machines without an NVIDIA GPU; CUDA PyTorch is prepared separately.
     modules = (
-        "torch", "transformers", "timm", "safetensors", "huggingface_hub",
+        "transformers", "timm", "safetensors", "huggingface_hub",
         "einops", "scipy", "numpy", "cv2",
     )
     check_code = (
@@ -146,20 +148,54 @@ def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> 
         "print('Missing engine modules:', ', '.join(missing) if missing else 'none'); "
         "raise SystemExit(1 if missing else 0)"
     )
-    installed = subprocess.run(
-        [str(python), "-c", check_code], cwd=str(root),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", check=False)
+
+    def check_required_modules():
+        return subprocess.run(
+            [str(python), "-c", check_code], cwd=str(root),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", check=False)
+
+    def check_dependency_consistency():
+        return subprocess.run(
+            [str(python), "-m", "pip", "check"], cwd=str(root),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", check=False)
+
+    installed = check_required_modules()
     print(installed.stdout or "", end="", flush=True)
-    if installed.returncode != 0:
+    consistency = check_dependency_consistency()
+    if consistency.stdout:
+        print("[Dependencies] " + consistency.stdout, end="", flush=True)
+
+    if installed.returncode != 0 or consistency.returncode != 0:
+        print(
+            "[Dependencies] Repairing missing packages and incompatible package versions...",
+            flush=True,
+        )
         if not pip_step(python, "Install prebuilt NumPy 1.26.4 wheel",
                         ["install", "--only-binary=numpy", "numpy==1.26.4"], root):
             raise RuntimeError("NumPy wheel could not be installed.")
-        if not pip_step(python, "Install CorridorKey render requirements",
-                        ["install", "--only-binary=numpy", "-r", str(filtered)], root):
+        if not pip_step(
+            python, "Install or repair CorridorKey render requirements",
+            ["install", "--upgrade", "--only-binary=numpy", "-r", str(filtered)],
+            root,
+        ):
             raise RuntimeError("CorridorKey render dependencies could not be installed.")
+
+        installed = check_required_modules()
+        print(installed.stdout or "", end="", flush=True)
+        consistency = check_dependency_consistency()
+        if consistency.stdout:
+            print("[Dependencies] " + consistency.stdout, end="", flush=True)
+        if installed.returncode != 0:
+            raise RuntimeError("One or more required render packages are still missing.")
+        if consistency.returncode != 0:
+            raise RuntimeError(
+                "The render environment still has incompatible packages. "
+                + (consistency.stdout or "Run pip check for details.")
+            )
     else:
-        print("[Dependencies] Render Python packages are already installed.", flush=True)
+        print("[Dependencies] Required packages are installed and dependency checks pass.", flush=True)
 
     utils_check = subprocess.run(
         [str(python), "-c",
@@ -172,6 +208,16 @@ def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> 
     else:
         print("[Dependencies] Pinned utils3d is already installed.", flush=True)
 
+    # Check the final environment again after the repository-pinned dependency
+    # is installed, so a broken environment cannot be reported as ready.
+    consistency = check_dependency_consistency()
+    if consistency.stdout:
+        print("[Dependencies] " + consistency.stdout, end="", flush=True)
+    if consistency.returncode != 0:
+        raise RuntimeError(
+            "The final render environment has incompatible packages. "
+            + (consistency.stdout or "Run pip check for details.")
+        )
 
 def find_nvidia_smi() -> str | None:
     candidates = [

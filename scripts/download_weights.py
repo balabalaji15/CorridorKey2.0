@@ -10,17 +10,24 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import os
 import shutil
 import time
 import urllib.request
 from pathlib import Path
 from typing import Callable, TypeVar
 
+# Large model files are downloaded from Hugging Face/Xet. The Hub defaults
+# are short for slow consumer connections, so allow metadata and file transfers
+# enough time to complete. Respect explicit user overrides.
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "1800")
+
 from huggingface_hub import hf_hub_download, snapshot_download
 
 T = TypeVar("T")
 DOWNLOAD_ATTEMPTS = 5
-DOWNLOAD_TIMEOUT_SECONDS = 120
+DOWNLOAD_TIMEOUT_SECONDS = 300
 
 CORRIDORKEY_REPO = "nikopueringer/CorridorKey2.0"
 CORRIDORKEY_FILES = ("corridorkey_v2.safetensors", "foundation_stats.safetensors")
@@ -56,7 +63,10 @@ def _retry_download(label: str, operation: Callable[[], T], attempts: int = DOWN
                 or getattr(exc, "status_code", None)
                 or getattr(exc, "code", None)
             )
-            if status in (400, 401, 403, 404, 410):
+            # A 403 can be a temporary expired CDN/Xet signed URL. Retry it like
+            # other transient transfer errors; permanent access failures still
+            # return a detailed error after the retry budget is exhausted.
+            if status in (400, 401, 404, 410):
                 raise RuntimeError(
                     f"{label} could not be accessed (HTTP {status}). "
                     "The source may be unavailable or the network may block its download host. "
@@ -118,7 +128,7 @@ def download_cradio(root: Path) -> None:
             revision=CRADIO_REVISION,
             local_dir=target,
             ignore_patterns=["*.pth.tar"],
-            max_workers=4,
+            max_workers=2,
         ),
     )
     # The app loads the publisher's model class locally, so both code and
