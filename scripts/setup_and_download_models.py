@@ -13,8 +13,13 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
+
+os.environ.setdefault("PIP_DEFAULT_TIMEOUT", "120")
+os.environ.setdefault("PIP_RETRIES", "5")
+os.environ.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
 
 PYTHON_VERSION = "3.12.10"
 PYTHON_INSTALLER_URL = (
@@ -53,12 +58,48 @@ def stream_command(title: str, command: list[str], *, cwd: Path,
 def python_compatible(command: list[str]) -> bool:
     try:
         result = subprocess.run(
-            command + ["-c", "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)"],
+            command + ["-c", "import sys; raise SystemExit(0 if (3,11) <= sys.version_info[:2] <= (3,12) else 1)"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             check=False, timeout=15)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def download_python_installer(destination: Path) -> None:
+    """Download the official Python installer safely, retrying interrupted transfers."""
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    request = urllib.request.Request(
+        PYTHON_INSTALLER_URL,
+        headers={"User-Agent": "CorridorKey-Model-Setup/2.5"},
+    )
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                with temporary.open("wb") as output:
+                    shutil.copyfileobj(response, output, length=1 << 20)
+            if not temporary.is_file() or temporary.stat().st_size < 5_000_000:
+                raise RuntimeError("The Python installer download is incomplete.")
+            temporary.replace(destination)
+            print(
+                f"[Python] Installer downloaded and verified: {destination.stat().st_size / (1024 ** 2):.1f} MiB",
+                flush=True,
+            )
+            return
+        except Exception as exc:
+            temporary.unlink(missing_ok=True)
+            if attempt >= 3:
+                raise RuntimeError(
+                    f"Could not download the official Python {PYTHON_VERSION} installer after 3 attempts: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+            delay = 5 * attempt
+            print(
+                f"[Python] Installer download failed ({type(exc).__name__}: {exc}); "
+                f"retrying in {delay}s ({attempt + 1}/3)...",
+                flush=True,
+            )
+            time.sleep(delay)
 
 
 def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
@@ -91,7 +132,7 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
                 local_python.parent.mkdir(parents=True, exist_ok=True)
                 if not installer.is_file():
                     print(f"[Python] Downloading official Python {PYTHON_VERSION} installer...", flush=True)
-                    urllib.request.urlretrieve(PYTHON_INSTALLER_URL, installer)
+                    download_python_installer(installer)
                 print("[Python] Installing private Python into the CorridorKey project folder...", flush=True)
                 result = subprocess.run(
                     [str(installer), "/quiet", "InstallAllUsers=0",
@@ -123,7 +164,34 @@ def pip_step(python: Path, title: str, args: list[str], root: Path,
                           cwd=root, optional=optional)
 
 
+def install_downloader_requirements(root: Path, python: Path) -> None:
+    """Install only the small client needed to fetch model files."""
+    if not pip_step(
+        python,
+        "Install model download client",
+        ["install", "--upgrade", "--prefer-binary", "huggingface-hub>=0.36,<1.0"],
+        root,
+    ):
+        raise RuntimeError(
+            "Could not install huggingface-hub. Check the internet connection and access to pypi.org."
+        )
+
+    check = subprocess.run(
+        [str(python), "-c",
+         "from huggingface_hub import hf_hub_download, snapshot_download; print('Hugging Face download client ready')"],
+        cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    print(check.stdout or "", end="", flush=True)
+    if check.returncode != 0:
+        raise RuntimeError(
+            "huggingface-hub installed but could not be imported. "
+            + (check.stdout or "Check the setup log for details.")
+        )
+
+
 def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> None:
+    """Install rendering dependencies after the model files have been downloaded."""
     requirements = root / "requirements.txt"
     if not requirements.is_file():
         raise FileNotFoundError(f"Missing {requirements}")
@@ -135,89 +203,60 @@ def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> 
              if not line.strip().lower().startswith(("utils3d @", "timm"))]
     filtered.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    # Torch is intentionally optional here. Model files can be downloaded on
-    # machines without an NVIDIA GPU; CUDA PyTorch is prepared separately.
-    modules = (
-        "transformers", "safetensors", "huggingface_hub",
-        "einops", "scipy", "numpy", "cv2",
-    )
-    check_code = (
-        "import importlib.util,sys; "
-        f"names={modules!r}; "
-        "missing=[n for n in names if importlib.util.find_spec(n) is None]; "
-        "print('Missing engine modules:', ', '.join(missing) if missing else 'none'); "
-        "raise SystemExit(1 if missing else 0)"
-    )
+    # Pin NumPy/OpenCV to a compatible Windows wheel pair. Avoid a dependency
+    # resolver choosing an OpenCV release that requires NumPy 2.x.
+    if not pip_step(
+        python, "Install compatible NumPy wheel",
+        ["install", "--upgrade", "--only-binary=numpy", "numpy==1.26.4"], root
+    ):
+        raise RuntimeError("The compatible NumPy wheel could not be installed.")
 
-    def check_required_modules():
-        return subprocess.run(
-            [str(python), "-c", check_code], cwd=str(root),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", check=False)
-
-    def check_dependency_consistency():
-        return subprocess.run(
-            [str(python), "-m", "pip", "check"], cwd=str(root),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", check=False)
-
-    installed = check_required_modules()
-    print(installed.stdout or "", end="", flush=True)
-    consistency = check_dependency_consistency()
-    if consistency.stdout:
-        print("[Dependencies] " + consistency.stdout, end="", flush=True)
-
-    if installed.returncode != 0 or consistency.returncode != 0:
-        print(
-            "[Dependencies] Repairing missing packages and incompatible package versions...",
-            flush=True,
+    if not pip_step(
+        python, "Install CorridorKey render dependencies",
+        ["install", "--upgrade", "--prefer-binary", "--only-binary=numpy",
+         "-r", str(filtered)],
+        root,
+    ):
+        raise RuntimeError(
+            "CorridorKey render dependencies could not be installed. "
+            "Model files have already been downloaded; check the setup log."
         )
-        if not pip_step(python, "Install prebuilt NumPy 1.26.4 wheel",
-                        ["install", "--only-binary=numpy", "numpy==1.26.4"], root):
-            raise RuntimeError("NumPy wheel could not be installed.")
-        if not pip_step(
-            python, "Install or repair CorridorKey render requirements",
-            ["install", "--upgrade", "--only-binary=numpy", "-r", str(filtered)],
-            root,
-        ):
-            raise RuntimeError("CorridorKey render dependencies could not be installed.")
-
-        installed = check_required_modules()
-        print(installed.stdout or "", end="", flush=True)
-        consistency = check_dependency_consistency()
-        if consistency.stdout:
-            print("[Dependencies] " + consistency.stdout, end="", flush=True)
-        if installed.returncode != 0:
-            raise RuntimeError("One or more required render packages are still missing.")
-        if consistency.returncode != 0:
-            raise RuntimeError(
-                "The render environment still has incompatible packages. "
-                + (consistency.stdout or "Run pip check for details.")
-            )
-    else:
-        print("[Dependencies] Required packages are installed and dependency checks pass.", flush=True)
 
     utils_check = subprocess.run(
         [str(python), "-c",
          "import importlib.util,sys; raise SystemExit(0 if importlib.util.find_spec('utils3d') else 1)"],
-        cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
     if utils_check.returncode != 0:
-        if not pip_step(python, "Install the repository-pinned utils3d dependency",
-                        ["install", UTILS3D_ARCHIVE], root):
-            raise RuntimeError("The pinned utils3d dependency could not be installed.")
+        if not pip_step(
+            python, "Install the repository-pinned utils3d dependency",
+            ["install", "--upgrade", UTILS3D_ARCHIVE], root
+        ):
+            raise RuntimeError(
+                "The pinned utils3d dependency could not be installed. "
+                "Model files have already been downloaded."
+            )
     else:
         print("[Dependencies] Pinned utils3d is already installed.", flush=True)
 
-    # Check the final environment again after the repository-pinned dependency
-    # is installed, so a broken environment cannot be reported as ready.
-    consistency = check_dependency_consistency()
-    if consistency.stdout:
-        print("[Dependencies] " + consistency.stdout, end="", flush=True)
-    if consistency.returncode != 0:
+    verify_code = (
+        "import transformers, safetensors, huggingface_hub, einops, scipy, numpy, cv2, PIL; "
+        "print('CorridorKey render packages imported successfully')"
+    )
+    verify = subprocess.run(
+        [str(python), "-c", verify_code], cwd=str(root),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    print(verify.stdout or "", end="", flush=True)
+    if verify.returncode != 0:
         raise RuntimeError(
-            "The final render environment has incompatible packages. "
-            + (consistency.stdout or "Run pip check for details.")
+            "One or more CorridorKey render packages failed their import check. "
+            + (verify.stdout or "Check the setup log for details.")
         )
+
+    print("[Dependencies] Render packages are installed and import checks pass.", flush=True)
+
 
 def find_nvidia_smi() -> str | None:
     candidates = [
@@ -360,30 +399,47 @@ def main() -> int:
         print("[ERROR] At least 8 GB free space is recommended before model setup.", flush=True)
         return 3
 
+    # Stage 1: bootstrap Python and the tiny Hugging Face client only. This
+    # prevents unrelated GPU/render dependencies from blocking model downloads.
     try:
         engine_python = ensure_engine_python(root, runtime_dir)
-        stream_command(
-            "Upgrade pip in the project environment",
-            [str(engine_python), "-m", "pip", "install", "--upgrade", "pip"],
-            cwd=root)
-        install_engine_requirements(root, runtime_dir, engine_python)
+        install_downloader_requirements(root, engine_python)
     except Exception as exc:
-        print(f"[ERROR] Could not prepare Python render dependencies: {type(exc).__name__}: {exc}", flush=True)
+        print(
+            f"[ERROR] Could not prepare the model download client: {type(exc).__name__}: {exc}",
+            flush=True,
+        )
         return 4
-
-    prepare_cuda_torch(root, engine_python)
-    prepare_ffmpeg(root)
 
     downloader = root / "scripts" / "download_weights.py"
     if not downloader.is_file():
         print(f"[ERROR] Model downloader not found: {downloader}", flush=True)
         return 5
 
+    # Stage 2: fetch and verify the model files before attempting optional
+    # rendering dependencies. A render-package issue can no longer leave every
+    # model folder empty.
     if not stream_command(
         "Download CorridorKey checkpoint and foundation models",
         [str(engine_python), "-u", str(downloader), "--package_root", str(root)],
-        cwd=root):
+        cwd=root,
+    ):
         return 6
+
+    # Stage 3: set up the render environment. If this fails, preserve the
+    # downloaded weights and report the distinct exit code to the GUI.
+    try:
+        install_engine_requirements(root, runtime_dir, engine_python)
+    except Exception as exc:
+        print(
+            f"[ERROR] Model files are downloaded, but render dependencies are incomplete: "
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 7
+
+    prepare_cuda_torch(root, engine_python)
+    prepare_ffmpeg(root)
 
     print("\n[COMPLETE] Model assets are saved under the project's weights/ and vfms/ folders.", flush=True)
     if not find_nvidia_smi():

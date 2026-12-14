@@ -13716,35 +13716,51 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
         except Exception:
             pass
         self._append(
-            "[Model Setup] Preparing render dependencies, then downloading the CorridorKey checkpoint and foundation models into weights/ and vfms/. Keep CorridorKey open.",
+            "[Model Setup] Preparing the model download client, downloading and verifying model files first, then preparing rendering dependencies. Keep CorridorKey open.",
             tag="head")
         threading.Thread(
             target=self._model_download_worker,
             args=(setup_target,), daemon=True, name="CorridorKeyModelDownloader").start()
 
     def _model_download_worker(self, script: Path) -> None:
-        """Run the opt-in model/runtime setup off the Tk thread and stream its log."""
+        """Run model setup off the Tk thread and persist the complete console log."""
         if getattr(sys, "frozen", False):
             command = [str(script), "--package_root", str(ROOT)]
         else:
             command = [sys.executable, "-u", str(script), "--package_root", str(ROOT)]
+        log_path = ROOT / ".corridorkey_runtime" / "model_setup.log"
         try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
             env = os.environ.copy()
             env.pop("HF_HUB_OFFLINE", None)
             env.pop("TRANSFORMERS_OFFLINE", None)
-            proc = subprocess.Popen(
-                command, cwd=str(ROOT), env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                errors="replace", bufsize=1,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            if proc.stdout is not None:
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    if line:
-                        self.msgs.put(("line", f"[Model Setup] {line}", "dim"))
-            code = proc.wait()
+            with log_path.open("a", encoding="utf-8", errors="replace") as log:
+                log.write("\n" + "=" * 72 + "\n")
+                log.write("Model setup started: " + time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+                log.flush()
+                proc = subprocess.Popen(
+                    command, cwd=str(ROOT), env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                    errors="replace", bufsize=1,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                if proc.stdout is not None:
+                    for raw_line in proc.stdout:
+                        line = raw_line.rstrip("\r\n")
+                        if line:
+                            log.write(line + "\n")
+                            log.flush()
+                            self.msgs.put(("line", f"[Model Setup] {line}", "dim"))
+                code = proc.wait()
+                log.write(f"Model setup exit code: {int(code)}\n")
+                log.flush()
             self.msgs.put(("model_download_finished", int(code)))
         except Exception as exc:
+            try:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8", errors="replace") as log:
+                    log.write(f"[GUI worker error] {type(exc).__name__}: {exc}\n")
+            except Exception:
+                pass
             self.msgs.put(("line", f"[Model Setup] {type(exc).__name__}: {exc}", "err"))
             self.msgs.put(("model_download_finished", -1))
 
@@ -13758,7 +13774,10 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                 self.pref_model_download_button.configure(text="Download Models", state="normal")
         except Exception:
             pass
+
         missing = self._missing_model_assets()
+        log_path = ROOT / ".corridorkey_runtime" / "model_setup.log"
+
         if code == 0 and not missing:
             gpu_status = (
                 " Models are downloaded; AI rendering still requires a supported NVIDIA GPU and driver."
@@ -13772,29 +13791,57 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             except Exception:
                 pass
             self._append(
-                "[Model Setup] Runtime dependencies and all required model files are ready in weights/ and vfms/.",
+                "[Model Setup] Runtime dependencies and all required model files are ready in weights/ and vfms.",
                 tag="ok")
             messagebox.showinfo(
                 "CorridorKey models ready",
                 "The model files are saved in the project weights\\ and vfms\\ folders. Restart is not required."
                 + gpu_status,
                 parent=self)
-        else:
-            try:
-                if getattr(self, "pref_model_download_status", None) is not None:
-                    self.pref_model_download_status.configure(
-                        text="Setup or download did not finish. See the Log panel for details.")
-            except Exception:
-                pass
-            details = "\n".join(missing[:8]) if missing else "The setup helper returned a non-zero exit code."
+            return
+
+        try:
+            if getattr(self, "pref_model_download_status", None) is not None:
+                status = (
+                    "Model files downloaded; rendering dependencies need attention. See the setup log."
+                    if code == 7 and not missing else
+                    "Setup or download did not finish. See the setup log for the exact error."
+                )
+                self.pref_model_download_status.configure(text=status)
+        except Exception:
+            pass
+
+        details = "\n".join(missing[:8]) if missing else "The setup helper returned a non-zero exit code."
+        log_tail = ""
+        try:
+            if log_path.is_file():
+                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                log_tail = "\n".join(lines[-24:])[-3200:]
+        except OSError:
+            log_tail = "The setup log could not be read."
+
+        if code == 7 and not missing:
             self._append(
-                f"[Model Setup] Setup/download did not complete (exit code {code}). Missing: {details}",
+                "[Model Setup] All model files were downloaded and verified, but render dependency setup did not finish. "
+                "See .corridorkey_runtime/model_setup.log.",
                 tag="err")
-            messagebox.showerror(
-                "Model setup incomplete",
-                "CorridorKey could not complete model setup. Check the Log panel and internet access.\n\n"
-                + details,
+            messagebox.showwarning(
+                "Models downloaded — render setup incomplete",
+                "All required model files are present. The remaining issue is in the rendering dependency setup. "
+                "Your downloaded models have been kept.\n\n"
+                f"Setup log: {log_path}\n\nRecent output:\n{log_tail}",
                 parent=self)
+            return
+
+        self._append(
+            f"[Model Setup] Setup/download did not complete (exit code {code}). Missing: {details}",
+            tag="err")
+        messagebox.showerror(
+            "Model setup incomplete",
+            "CorridorKey could not complete model setup. The exact setup output is saved here:"
+            f"\n\n{log_path}\n\nMissing files:\n{details}"
+            f"\n\nRecent setup output:\n{log_tail}",
+            parent=self)
 
     def _build_photocraft_workspace(self, pg) -> None:
         """Build a dedicated host for PhotoCraft's real native image editor."""
