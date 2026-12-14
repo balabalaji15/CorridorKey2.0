@@ -102,6 +102,83 @@ def download_python_installer(destination: Path) -> None:
             time.sleep(delay)
 
 
+
+def discover_compatible_python(runtime_dir: Path) -> Path | None:
+    """Find a usable Python 3.11/3.12 runtime, including registered Windows installs."""
+    candidates: list[Path] = [
+        runtime_dir / "python312" / "python.exe",
+    ]
+
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "Python" / "Python312" / "python.exe")
+    candidates.extend([
+        Path(program_files) / "Python312" / "python.exe",
+        Path(program_files_x86) / "Python312" / "python.exe",
+        Path(r"C:\Python312") / "python.exe",
+    ])
+
+    # The traditional Windows installer registers its true install path here.
+    # In maintenance mode it may leave an existing install in its original
+    # location even when a different TargetDir was supplied on the command line.
+    if os.name == "nt":
+        try:
+            import winreg
+            registry_views = [0]
+            for view_name in ("KEY_WOW64_64KEY", "KEY_WOW64_32KEY"):
+                view = getattr(winreg, view_name, 0)
+                if view and view not in registry_views:
+                    registry_views.append(view)
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                for view in registry_views:
+                    try:
+                        with winreg.OpenKey(
+                            hive,
+                            r"Software\Python\PythonCore\3.12\InstallPath",
+                            0,
+                            winreg.KEY_READ | view,
+                        ) as key:
+                            try:
+                                executable = winreg.QueryValueEx(key, "ExecutablePath")[0]
+                                candidates.append(Path(executable))
+                            except OSError:
+                                install_dir = winreg.QueryValue(key, None)
+                                if install_dir:
+                                    candidates.append(Path(install_dir) / "python.exe")
+                    except OSError:
+                        continue
+        except (ImportError, OSError):
+            pass
+
+    # Also ask the Python launcher for its selected 3.12 executable. This is
+    # useful when the install is registered but not on PATH.
+    launcher = shutil.which("py")
+    if launcher and python_compatible([launcher, "-3.12"]):
+        try:
+            result = subprocess.run(
+                [launcher, "-3.12", "-c", "import sys; print(sys.executable)"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace",
+                check=False, timeout=15,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                candidates.append(Path(result.stdout.strip().splitlines()[-1]))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_file() and python_compatible([str(candidate)]):
+            return candidate
+    return None
+
+
 def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
     """Create/reuse a project-local venv; install Python locally if required."""
     venv_python = runtime_dir / "venv" / "Scripts" / "python.exe"
@@ -116,35 +193,60 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
         base_command = [sys.executable]
     else:
         local_python = runtime_dir / "python312" / "python.exe"
-        if local_python.is_file() and python_compatible([str(local_python)]):
-            base_command = [str(local_python)]
+        discovered_python = discover_compatible_python(runtime_dir)
+        if discovered_python is not None:
+            print(f"[Python] Reusing detected Python runtime: {discovered_python}", flush=True)
+            base_command = [str(discovered_python)]
         else:
-            launcher = shutil.which("py")
-            system_python = shutil.which("python")
-            if launcher and python_compatible([launcher, "-3.12"]):
-                base_command = [launcher, "-3.12"]
-            elif system_python and python_compatible([system_python]):
-                base_command = [system_python]
-            else:
-                if os.name != "nt":
-                    raise RuntimeError("Automatic Python bootstrap currently supports Windows x64 only.")
-                installer = runtime_dir / f"python-{PYTHON_VERSION}-amd64.exe"
-                local_python.parent.mkdir(parents=True, exist_ok=True)
-                if not installer.is_file():
-                    print(f"[Python] Downloading official Python {PYTHON_VERSION} installer...", flush=True)
-                    download_python_installer(installer)
-                print("[Python] Installing private Python into the CorridorKey project folder...", flush=True)
-                result = subprocess.run(
-                    [str(installer), "/quiet", "InstallAllUsers=0",
-                     f"TargetDir={local_python.parent}", "Include_exe=1",
-                     "Include_pip=1", "Include_tcltk=1", "Include_test=0",
-                     "Include_launcher=0", "PrependPath=0", "AppendPath=0",
-                     "Shortcuts=0"],
-                    cwd=str(root), check=False)
-                if result.returncode != 0 or not local_python.is_file():
-                    raise RuntimeError(
-                        f"Python {PYTHON_VERSION} private installation failed (exit code {result.returncode}).")
-                base_command = [str(local_python)]
+            if os.name != "nt":
+                raise RuntimeError("Automatic Python bootstrap currently supports Windows x64 only.")
+            installer = runtime_dir / f"python-{PYTHON_VERSION}-amd64.exe"
+            installer_log = runtime_dir / f"python-{PYTHON_VERSION}-installer.log"
+            local_python.parent.mkdir(parents=True, exist_ok=True)
+            if not installer.is_file():
+                print(f"[Python] Downloading official Python {PYTHON_VERSION} installer...", flush=True)
+                download_python_installer(installer)
+            print("[Python] Installing private Python into the CorridorKey project folder...", flush=True)
+            result = subprocess.run(
+                [str(installer), "/quiet", "/log", str(installer_log),
+                 "InstallAllUsers=0", f"TargetDir={local_python.parent}",
+                 "Include_exe=1", "Include_lib=1", "Include_dev=1",
+                 "Include_pip=1", "Include_tcltk=1", "Include_test=0",
+                 "Include_launcher=0", "PrependPath=0", "AppendPath=0",
+                 "Shortcuts=0"],
+                cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            if result.stdout:
+                print(result.stdout.rstrip(), flush=True)
+
+            # Do not assume TargetDir was honoured: an existing Python install
+            # can put the installer into maintenance mode and retain its
+            # previously registered location even though the process exits 0.
+            discovered_python = discover_compatible_python(runtime_dir)
+            if discovered_python is None:
+                log_excerpt = ""
+                try:
+                    if installer_log.is_file():
+                        installer_lines = installer_log.read_text(
+                            encoding="utf-8", errors="replace").splitlines()
+                        log_excerpt = "\n".join(installer_lines[-35:])
+                except OSError as exc:
+                    log_excerpt = f"Could not read installer log: {exc}"
+                target_items = []
+                try:
+                    target_items = [item.name for item in local_python.parent.iterdir()]
+                except OSError:
+                    pass
+                raise RuntimeError(
+                    f"Python {PYTHON_VERSION} setup did not produce a usable interpreter "
+                    f"(installer exit code {result.returncode}). "
+                    f"Expected: {local_python}. Installer log: {installer_log}. "
+                    f"Target folder contents: {target_items}. "
+                    f"Installer log tail:\n{log_excerpt or '(installer log was not created)'}"
+                )
+            print(f"[Python] Using verified interpreter: {discovered_python}", flush=True)
+            base_command = [str(discovered_python)]
 
     venv_dir = runtime_dir / "venv"
     if venv_dir.exists():
