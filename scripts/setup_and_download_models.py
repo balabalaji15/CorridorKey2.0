@@ -132,13 +132,13 @@ def install_engine_requirements(root: Path, runtime_dir: Path, python: Path) -> 
     filtered = runtime_dir / "requirements-model-runtime.txt"
     lines = requirements.read_text(encoding="utf-8").splitlines()
     lines = [line for line in lines
-             if not line.strip().lower().startswith("utils3d @")]
+             if not line.strip().lower().startswith(("utils3d @", "timm"))]
     filtered.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # Torch is intentionally optional here. Model files can be downloaded on
     # machines without an NVIDIA GPU; CUDA PyTorch is prepared separately.
     modules = (
-        "transformers", "timm", "safetensors", "huggingface_hub",
+        "transformers", "safetensors", "huggingface_hub",
         "einops", "scipy", "numpy", "cv2",
     )
     check_code = (
@@ -241,28 +241,55 @@ def find_nvidia_smi() -> str | None:
 
 
 def prepare_cuda_torch(root: Path, python: Path) -> None:
+    """Install the GPU-only inference stack only when an NVIDIA GPU is available."""
     smi = find_nvidia_smi()
     if not smi:
         print(
-            "\n[GPU] No working NVIDIA driver was detected. Model files can still be "
-            "downloaded, but AI inference requires a supported NVIDIA CUDA GPU and driver.",
-            flush=True)
+            "\\n[GPU] No working NVIDIA driver was detected. Model files can still be "
+            "downloaded without installing PyTorch or timm; AI inference needs a supported "
+            "NVIDIA CUDA GPU and driver.",
+            flush=True,
+        )
         return
 
-    check = subprocess.run(
+    def cuda_torch_works() -> bool:
+        check = subprocess.run(
+            [str(python), "-c",
+             "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+        return check.returncode == 0
+
+    if not cuda_torch_works():
+        pip_step(
+            python, "Install tested CUDA 12.8 PyTorch runtime",
+            ["install", "--upgrade", "--force-reinstall",
+             "torch==2.9.1", "torchvision==0.24.1",
+             "--index-url", "https://download.pytorch.org/whl/cu128",
+             "--extra-index-url", "https://pypi.org/simple"],
+            root, optional=True,
+        )
+
+    if not cuda_torch_works():
+        print(
+            "[WARNING] CUDA-enabled PyTorch is not available. Model files can still be "
+            "downloaded, but AI rendering will remain unavailable until the GPU runtime is fixed.",
+            flush=True,
+        )
+        return
+
+    timm_check = subprocess.run(
         [str(python), "-c",
-         "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if check.returncode == 0:
-        print("\n[GPU] CUDA-enabled PyTorch is already working.", flush=True)
-        return
-
-    pip_step(
-        python, "Install tested CUDA 12.8 PyTorch runtime",
-        ["install", "--upgrade", "--force-reinstall",
-         "torch==2.9.1", "torchvision==0.24.1",
-         "--index-url", "https://download.pytorch.org/whl/cu128"],
-        root, optional=True)
+         "import importlib.util,sys; raise SystemExit(0 if importlib.util.find_spec('timm') else 1)"],
+        cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+    if timm_check.returncode != 0:
+        pip_step(
+            python, "Install GPU inference package timm",
+            ["install", "--upgrade", "timm>=1.0"], root, optional=True,
+        )
+    else:
+        print("[GPU] CUDA PyTorch and timm are already installed.", flush=True)
 
 
 def prepare_ffmpeg(root: Path) -> None:
