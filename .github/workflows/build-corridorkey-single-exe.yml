@@ -24,7 +24,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   build-windows:
@@ -138,7 +137,7 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "corridorkey-latest"
+          $tag = "corridorkey-" + $env:GITHUB_SHA.Substring(0, 7)
           $asset = "dist/CorridorKey-Portable-Windows-x64.exe"
           $title = "CorridorKey – Latest Windows Portable"
           $notes = @"
@@ -153,20 +152,8 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP "corridorkey-release-notes.md"
           Set-Content -Path $notesFile -Value $notes -Encoding utf8
 
-          git tag --force $tag $env:GITHUB_SHA
-          git push origin "refs/tags/$tag" --force
-
-          gh release view $tag --json tagName *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release edit $tag --title $title --notes-file $notesFile --latest
-            if ($LASTEXITCODE -ne 0) { throw "Could not update the public latest release." }
-            gh release upload $tag $asset --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Could not replace the public EXE release asset." }
-          }
-          else {
-            gh release create $tag $asset --title $title --notes-file $notesFile --latest
-            if ($LASTEXITCODE -ne 0) { throw "Could not create the public latest release." }
-          }
+          gh release create $tag $asset --title $title --notes-file $notesFile --latest --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the public latest release." }
 
       - name: Verify the public release asset
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2.5-native-windows-architecture'
@@ -174,7 +161,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $release = gh release view corridorkey-latest --json isDraft,isPrerelease,assets
+          $tag = "corridorkey-" + $env:GITHUB_SHA.Substring(0, 7)
+          $release = gh release view $tag --json isDraft,isPrerelease,assets
           if ($LASTEXITCODE -ne 0) { throw "The public release could not be read back." }
           $data = $release | ConvertFrom-Json
           if ($data.isDraft -or $data.isPrerelease) { throw "The release is not a public stable release." }
