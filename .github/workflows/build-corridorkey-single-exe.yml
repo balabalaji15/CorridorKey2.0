@@ -133,8 +133,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2.5-native-windows-architecture'
         shell: pwsh
         env:
-          GH_TOKEN: ${ github.token }
-          GITHUB_SHA: ${ github.sha }
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = "Stop"
           $tag = "corridorkey-latest"
@@ -171,7 +171,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2.5-native-windows-architecture'
         shell: pwsh
         env:
-          GH_TOKEN: ${ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           $release = gh release view corridorkey-latest --json isDraft,isPrerelease,assets
           if ($LASTEXITCODE -ne 0) { throw "The public release could not be read back." }
