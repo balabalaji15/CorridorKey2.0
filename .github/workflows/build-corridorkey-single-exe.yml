@@ -19,10 +19,11 @@ on:
       - "resources/**"
       - "infer.py"
       - "requirements.txt"
+      - "README_SINGLE_EXE.md"
       - ".github/workflows/build-corridorkey-single-exe.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -94,14 +95,14 @@ jobs:
         run: |
           $payload = (Resolve-Path "dist/CorridorKey").Path
           $iconPath = (Resolve-Path "resources/corridorkey.ico").Path
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey_Portable" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "$payload;payload/CorridorKey" --icon "$iconPath" "corridorkey_portable_installer.py"
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "CorridorKey-Portable-Windows-x64" --distpath "dist" --workpath "build/portable-single" --specpath "build/portable-single" --add-data "$payload;payload/CorridorKey" --icon "$iconPath" "corridorkey_portable_installer.py"
 
-      - name: Verify embedded payload
+      - name: Verify the single portable EXE
         shell: pwsh
         run: |
-          $exe = "dist/CorridorKey_Portable.exe"
+          $exe = "dist/CorridorKey-Portable-Windows-x64.exe"
           if (-not (Test-Path $exe)) {
-            throw "CorridorKey_Portable.exe was not produced."
+            throw "CorridorKey-Portable-Windows-x64.exe was not produced."
           }
           if ((Get-Item $exe).Length -lt 30000000) {
             throw "Single EXE is unexpectedly small; the app payload may not be embedded."
@@ -120,16 +121,63 @@ jobs:
           }
           Remove-Item $marker -Force
 
-      - name: Create ZIP containing one EXE only
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "dist/CorridorKey_Portable.exe" -DestinationPath "CorridorKey-2.4-Portable-Single-EXE.zip" -CompressionLevel Optimal
-          python -c "import zipfile; z=zipfile.ZipFile('CorridorKey-2.4-Portable-Single-EXE.zip'); n=z.namelist(); print(n); assert n == ['CorridorKey_Portable.exe'], f'ZIP must contain one EXE only, got: {n}'"
-
-      - name: Upload single-EXE portable artifact
+      - name: Upload the EXE as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CorridorKey-Portable-Single-EXE
-          path: CorridorKey-2.4-Portable-Single-EXE.zip
+          name: CorridorKey-Portable-Windows-x64
+          path: dist/CorridorKey-Portable-Windows-x64.exe
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish or update the public latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2.5-native-windows-architecture'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${ github.token }
+          GITHUB_SHA: ${ github.sha }
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "corridorkey-latest"
+          $asset = "dist/CorridorKey-Portable-Windows-x64.exe"
+          $title = "CorridorKey – Latest Windows Portable"
+          $notes = @"
+          # CorridorKey – Latest Windows Portable
+
+          Download CorridorKey-Portable-Windows-x64.exe below.
+
+          This is the single-file Windows x64 portable package. Run the EXE, choose a destination folder, then select Extract & Launch. No ZIP extraction or administrator installation is required.
+
+          AI model weights are downloaded separately from their official public model repositories through Settings > Model downloads > Download Models. A supported NVIDIA GPU and driver are required for AI rendering.
+          "@
+          $notesFile = Join-Path $env:RUNNER_TEMP "corridorkey-release-notes.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding utf8
+
+          git tag --force $tag $env:GITHUB_SHA
+          git push origin "refs/tags/$tag" --force
+
+          gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title $title --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not update the public latest release." }
+            gh release upload $tag $asset --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace the public EXE release asset." }
+          }
+          else {
+            gh release create $tag $asset --title $title --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the public latest release." }
+          }
+
+      - name: Verify the public release asset
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2.5-native-windows-architecture'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${ github.token }
+        run: |
+          $release = gh release view corridorkey-latest --json isDraft,isPrerelease,assets
+          if ($LASTEXITCODE -ne 0) { throw "The public release could not be read back." }
+          $data = $release | ConvertFrom-Json
+          if ($data.isDraft -or $data.isPrerelease) { throw "The release is not a public stable release." }
+          $assets = @($data.assets | Where-Object { $_.name -eq "CorridorKey-Portable-Windows-x64.exe" })
+          if ($assets.Count -ne 1) { throw "The expected single EXE release asset is missing." }
+          if ($data.assets.Count -ne 1) { throw "The release must contain exactly one asset: the portable EXE." }
+          Write-Host "Public release verified: https://github.com/balabalaji15/CorridorKey2.0/releases/latest"

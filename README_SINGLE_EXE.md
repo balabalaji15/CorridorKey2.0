@@ -1,61 +1,43 @@
-# CorridorKey 2.4 — Single-EXE Portable Edition
+# CorridorKey 2.5 — Single-EXE Portable Edition
 
-## What you download
+## The one file to download
 
-The release ZIP contains exactly one file:
+Download this single Windows x64 file from the public GitHub Releases page:
 
-`CorridorKey_Portable.exe`
+CorridorKey-Portable-Windows-x64.exe
 
-That single self-extracting EXE embeds the complete CorridorKey application distribution (GUI executable, bundled GUI Python runtime and native DLLs, render entry point, engine source files, resources, model setup helper and empty model/output folder structure).
+The release publishes the EXE directly. There is no ZIP file, installer bundle, or additional download required to get the application.
 
 ## First launch
 
-1. Extract the ZIP. You will see only `CorridorKey_Portable.exe`.
-2. Double-click it.
-3. Choose a destination folder (default: a `CorridorKeyPortable` folder next to the EXE).
-4. Choose **Extract & Launch** or **Extract Only**.
-5. The setup creates the portable folder structure and writes the application files there.
+1. Double-click CorridorKey-Portable-Windows-x64.exe.
+2. Choose a destination folder. The default is a CorridorKeyPortable folder next to the downloaded EXE.
+3. Select Extract & Launch or Extract Only.
+4. The EXE creates the complete portable application folder and starts CorridorKey when requested.
 
-No Windows registry entries, services, Start Menu entries, system PATH changes or administrator access are required. The destination folder can be moved to another Windows PC/drive, provided the whole folder is moved.
+After extraction, start the app again using CorridorKey.exe inside the portable folder. Keep that folder together. The downloaded self-extracting EXE can be kept as the one-file installation/update package.
 
-## What is inside the generated portable folder
+No Windows registry entries, services, Start Menu entries, system PATH changes, or administrator access are required. The portable folder can be moved to another Windows PC or drive.
 
-- `CorridorKey.exe` — main GUI.
-- `CorridorKeySetup.exe` — optional setup helper started by Settings → Model downloads.
-- `infer.py`, `corridorkey/`, `third_party/`, `scripts/` — engine source and helpers.
-- `resources/` — app resources.
-- `weights/`, `vfms/` — model download destinations.
-- `outputs/` — render output destination.
-- `.corridorkey_runtime/` — optional local AI Python environment.
+## What is included
 
-The updater merges application files and preserves existing `weights/`, `vfms/`, `outputs/`, and `.corridorkey_runtime/` data folders. It does not delete unrelated files from an existing target directory.
+The downloaded EXE embeds the complete lightweight application payload:
 
-## Models and AI rendering
+- CorridorKey.exe — main GUI.
+- CorridorKeySetup.exe — console helper for the optional model setup.
+- infer.py, corridorkey/, third_party/, and scripts/ — render engine source and setup helpers.
+- resources/ — application resources and icon.
 
-The large checkpoint/foundation weights are deliberately NOT bundled into the single EXE. They remain optional, consistent with the app's Settings → Model downloads flow. Clicking Download Models provisions the local Python AI engine, attempts optional FFmpeg setup, installs CUDA PyTorch when a compatible NVIDIA driver is detected, and downloads the model files.
+## Model downloads
 
-A supported NVIDIA CUDA GPU and working driver remain required for AI inference.
+Large AI model weights are deliberately not embedded in the EXE. They are downloaded into the portable folder only when the user chooses Settings > Model downloads > Download Models. The downloader retries temporary connection failures, verifies the downloaded files, and preserves successfully downloaded files so a later retry can reuse them.
 
-## First-run experience
+A supported NVIDIA CUDA GPU and driver are required for AI rendering. The model files can still be downloaded without an NVIDIA GPU.
 
-The first launch opens an interactive, modeless guide. It navigates to Media, launches the real footage picker, selects the first newly imported clip, returns to Setup, visits the hardware page, and can jump directly to Settings → Model downloads. The guide never starts a render or downloads models without an explicit click. Close it at any time and reopen it from Quick Tour.
+## Build and release
 
-The interface uses short ease-out fades for dialogs, a sliding toast for import feedback, and the existing segmented-control, workspace-dock and preview transitions. Motion is intentionally brief and restrained so it helps orientation without slowing down editing.
+The Windows GitHub Actions workflow builds the one-file EXE, checks the embedded payload, runs the EXE self-test, and publishes or updates the public corridorkey-latest release after a successful push to v2.5-native-windows-architecture.
 
-The same CorridorKey brand mark is generated as a multi-size Windows icon and applied to the installer, main app, taskbar and child windows.
+The release contains exactly one downloadable asset: CorridorKey-Portable-Windows-x64.exe.
 
-## Build
-
-Build on Windows x64 with Python 3.12:
-
-```bat
-build_portable_single_exe.bat
-```
-
-The build first generates the shared icon from the embedded CorridorKey logo, then creates the internal one-directory payload using `CorridorKey.spec`, and embeds that entire folder as data in a PyInstaller `--onefile --windowed` bootstrapper. GitHub Actions builds and smoke-tests the single EXE on a Windows runner.
-
-The final ZIP is checked to contain exactly one entry: `CorridorKey_Portable.exe`.
-
-## Validation
-
-The GitHub Actions workflow checks Python syntax, builds the internal payload, checks all required files, runs `CorridorKey_Portable.exe --self-test`, and checks that the distributable ZIP contains one EXE only. Manual interactive installation, app startup and GPU rendering still need testing on a normal Windows PC.
+Public download page: https://github.com/balabalaji15/CorridorKey2.0/releases/latest
