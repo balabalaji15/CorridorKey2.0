@@ -32,13 +32,27 @@ UTILS3D_ARCHIVE = (
 )
 
 
+def _clean_python_env(extra_env=None) -> dict[str, str]:
+    """Return a child environment free of PyInstaller/frozen-app variables."""
+    env = os.environ.copy()
+    for var in ("PYTHONHOME", "PYTHONPATH", "TCL_LIBRARY", "TK_LIBRARY", "_MEIPASS2"):
+        env.pop(var, None)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.setdefault("PYTHONNOUSERSITE", "1")
+    env.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
 def stream_command(title: str, command: list[str], *, cwd: Path,
                    optional: bool = False, env=None) -> bool:
     print(f"\n=== {title} ===", flush=True)
     print("$ " + subprocess.list2cmdline(command), flush=True)
     try:
         proc = subprocess.Popen(
-            command, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+            command, cwd=str(cwd), env=_clean_python_env(env), stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
             errors="replace", bufsize=1)
         assert proc.stdout is not None
@@ -55,12 +69,18 @@ def stream_command(title: str, command: list[str], *, cwd: Path,
     return optional
 
 
-def python_compatible(command: list[str]) -> bool:
+def python_compatible(command: list[str], *, require_pip: bool = False) -> bool:
+    check_code = (
+        "import sys; "
+        "ok = (3,11) <= sys.version_info[:2] <= (3,12); "
+        + ("import pip; " if require_pip else "")
+        + "raise SystemExit(0 if ok else 1)"
+    )
     try:
         result = subprocess.run(
-            command + ["-c", "import sys; raise SystemExit(0 if (3,11) <= sys.version_info[:2] <= (3,12) else 1)"],
+            command + ["-c", check_code],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            check=False, timeout=15)
+            env=_clean_python_env(), check=False, timeout=15)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -184,7 +204,7 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
     venv_python = runtime_dir / "venv" / "Scripts" / "python.exe"
     runtime_dir.mkdir(parents=True, exist_ok=True)
 
-    if venv_python.is_file() and python_compatible([str(venv_python)]):
+    if venv_python.is_file() and python_compatible([str(venv_python)], require_pip=True):
         print(f"[Python] Reusing project engine interpreter: {venv_python}", flush=True)
         return venv_python
 
@@ -224,6 +244,15 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
             # can put the installer into maintenance mode and retain its
             # previously registered location even though the process exits 0.
             discovered_python = discover_compatible_python(runtime_dir)
+            if discovered_python is None and shutil.which("winget"):
+                print("[Python] Trying winget fallback for Python 3.12...", flush=True)
+                subprocess.run(
+                    ["winget", "install", "--id", "Python.Python.3.12", "-e",
+                     "--silent", "--accept-source-agreements", "--accept-package-agreements"],
+                    cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace", check=False,
+                )
+                discovered_python = discover_compatible_python(runtime_dir)
             if discovered_python is None:
                 log_excerpt = ""
                 try:
@@ -262,7 +291,7 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
 
 def pip_step(python: Path, title: str, args: list[str], root: Path,
              optional: bool = False) -> bool:
-    return stream_command(title, [str(python), "-m", "pip", *args],
+    return stream_command(title, [str(python), "-m", "pip", "--no-input", *args],
                           cwd=root, optional=optional)
 
 

@@ -13734,6 +13734,9 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             env = os.environ.copy()
             env.pop("HF_HUB_OFFLINE", None)
             env.pop("TRANSFORMERS_OFFLINE", None)
+            env["PYTHONUTF8"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            env.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
             with log_path.open("a", encoding="utf-8", errors="replace") as log:
                 log.write("\n" + "=" * 72 + "\n")
                 log.write("Model setup started: " + time.strftime("%Y-%m-%d %H:%M:%S") + "\n")

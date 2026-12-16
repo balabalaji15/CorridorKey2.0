@@ -12,16 +12,25 @@ import base64
 import hashlib
 import os
 import shutil
+import sys
 import time
 import urllib.request
 from pathlib import Path
 from typing import Callable, TypeVar
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 # Large model files are downloaded from Hugging Face/Xet. The Hub defaults
 # are short for slow consumer connections, so allow metadata and file transfers
 # enough time to complete. Respect explicit user overrides.
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "1800")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 from huggingface_hub import hf_hub_download, snapshot_download
 
