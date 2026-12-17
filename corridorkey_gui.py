@@ -9040,19 +9040,34 @@ class App(ctk.CTk):
             "All required model files are present."
             if not missing_models else
             f"{len(missing_models)} model component(s) need downloading. Model files are optional until you want to run AI rendering.")
+        if getattr(self, "_model_download_running", False):
+            pct = float(getattr(self, "_model_download_progress", 0.0))
+            status_text = getattr(self, "_model_download_status_text", "Preparing render dependencies and downloading model files…")
+            model_status = f"{pct:.0f}% · {status_text}"
         self.pref_model_download_status = ctk.CTkLabel(
             model_card, text=model_status, font=self.f_small, text_color=SUBTLE,
             wraplength=540, justify="left")
         self.pref_model_download_status.grid(
-            row=2, column=0, sticky="w", padx=16, pady=(0, 10))
+            row=2, column=0, sticky="w", padx=16, pady=(0, 6))
+        self.pref_model_download_progress = ctk.CTkProgressBar(
+            model_card, width=520, height=10, corner_radius=5,
+            fg_color=FIELD, progress_color=ACCENT)
+        self.pref_model_download_progress.grid(
+            row=3, column=0, sticky="ew", padx=16, pady=(0, 10))
+        self.pref_model_download_progress.set(
+            max(0.0, min(1.0, float(getattr(self, "_model_download_progress", 0.0)) / 100.0))
+            if getattr(self, "_model_download_running", False)
+            else (1.0 if not missing_models else 0.0)
+        )
         self.pref_model_download_button = ctk.CTkButton(
             model_card, text="Download Models", command=self._start_model_download,
             width=156, height=34, corner_radius=17, fg_color=ACCENT,
             hover_color=ACCENT_HOVER, text_color=ON_ACCENT)
         self.pref_model_download_button.grid(
-            row=3, column=0, sticky="w", padx=16, pady=(0, 14))
+            row=4, column=0, sticky="w", padx=16, pady=(0, 14))
         if getattr(self, "_model_download_running", False):
-            self.pref_model_download_button.configure(text="Downloading…", state="disabled")
+            pct = float(getattr(self, "_model_download_progress", 0.0))
+            self.pref_model_download_button.configure(text=f"Downloading {pct:.0f}%", state="disabled")
 
         ctk.CTkLabel(body,
                      text="Preview GPU acceleration is used only for eligible preview interactions. Render/task acceleration is controlled separately. Factory Reset is available in the top toolbar.",
@@ -13315,6 +13330,8 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                     self._handle_render_gpu_probe_result(item[1])
                 elif kind == "render_gpu_install_finished":
                     self._handle_render_gpu_install_finished(item[1], item[2], item[3])
+                elif kind == "model_download_progress":
+                    self._handle_model_download_progress(item[1], item[2])
                 elif kind == "model_download_finished":
                     self._handle_model_download_finished(item[1])
                 elif kind == "resource_metrics":
@@ -13707,12 +13724,16 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             if not proceed:
                 return
         self._model_download_running = True
+        self._model_download_progress = 0.0
+        self._model_download_status_text = "Preparing render dependencies and downloading model files…"
         try:
             if getattr(self, "pref_model_download_button", None) is not None:
-                self.pref_model_download_button.configure(text="Preparing…", state="disabled")
+                self.pref_model_download_button.configure(text="Downloading 0%", state="disabled")
+            if getattr(self, "pref_model_download_progress", None) is not None:
+                self.pref_model_download_progress.set(0.0)
             if getattr(self, "pref_model_download_status", None) is not None:
                 self.pref_model_download_status.configure(
-                    text="Preparing render dependencies and downloading model files…")
+                    text="0% · Preparing render dependencies and downloading model files…")
         except Exception:
             pass
         self._append(
@@ -13736,7 +13757,6 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             env.pop("TRANSFORMERS_OFFLINE", None)
             env["PYTHONUTF8"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
-            env.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
             with log_path.open("a", encoding="utf-8", errors="replace") as log:
                 log.write("\n" + "=" * 72 + "\n")
                 log.write("Model setup started: " + time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
@@ -13752,6 +13772,16 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
                         if line:
                             log.write(line + "\n")
                             log.flush()
+                            if line.startswith("[PROGRESS] "):
+                                parts = line[11:].strip().split(" ", 1)
+                                try:
+                                    pct = float(parts[0])
+                                except ValueError:
+                                    pct = None
+                                label = parts[1].strip() if len(parts) > 1 else "Downloading…"
+                                if pct is not None:
+                                    self.msgs.put(("model_download_progress", pct, label))
+                                continue
                             self.msgs.put(("line", f"[Model Setup] {line}", "dim"))
                 code = proc.wait()
                 log.write(f"Model setup exit code: {int(code)}\n")
@@ -13767,8 +13797,29 @@ print("CORRIDORKEY_GPU_PROBE=" + json.dumps(r))
             self.msgs.put(("line", f"[Model Setup] {type(exc).__name__}: {exc}", "err"))
             self.msgs.put(("model_download_finished", -1))
 
+    def _handle_model_download_progress(self, percent: float, status_text: str) -> None:
+        pct = max(0.0, min(100.0, float(percent)))
+        self._model_download_progress = pct
+        self._model_download_status_text = status_text
+        try:
+            if getattr(self, "pref_model_download_progress", None) is not None:
+                self.pref_model_download_progress.set(pct / 100.0)
+            if getattr(self, "pref_model_download_status", None) is not None:
+                self.pref_model_download_status.configure(text=f"{pct:.0f}% · {status_text}")
+            if getattr(self, "pref_model_download_button", None) is not None:
+                self.pref_model_download_button.configure(text=f"Downloading {pct:.0f}%", state="disabled")
+        except Exception:
+            pass
+
     def _handle_model_download_finished(self, code: int) -> None:
         self._model_download_running = False
+        if code == 0:
+            self._model_download_progress = 100.0
+        try:
+            if getattr(self, "pref_model_download_progress", None) is not None and code == 0:
+                self.pref_model_download_progress.set(1.0)
+        except Exception:
+            pass
         ffmpeg_bin = ROOT / ".corridorkey_runtime" / "ffmpeg" / "bin"
         if (ffmpeg_bin / "ffmpeg.exe").is_file():
             os.environ["PATH"] = str(ffmpeg_bin) + os.pathsep + os.environ.get("PATH", "")

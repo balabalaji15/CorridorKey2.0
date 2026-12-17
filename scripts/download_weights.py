@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import os
 import shutil
 import sys
@@ -30,9 +31,9 @@ for _stream in (sys.stdout, sys.stderr):
 # enough time to complete. Respect explicit user overrides.
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "1800")
-os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 from huggingface_hub import hf_hub_download, snapshot_download
+from tqdm.auto import tqdm
 
 T = TypeVar("T")
 DOWNLOAD_ATTEMPTS = 5
@@ -50,6 +51,41 @@ MOGE_REVISION = "ca5f0e07ff01d3e5a364c1d954ed12ee1814b368"
 RVM_FILE = "pretrain_rvm_small16_256_204031069.npz"
 RVM_URL = f"https://storage.googleapis.com/representations4d/checkpoints/{RVM_FILE}"
 RVM_MD5_B64 = "ZJb6kj8+tasiJbVeplXu7Q=="
+
+
+def _emit_progress(percent: float, label: str) -> None:
+    clamped = max(0.0, min(100.0, float(percent)))
+    print(f"[PROGRESS] {clamped:.1f} {label}", flush=True)
+
+
+def _make_hf_tqdm_class(start_pct: float, end_pct: float, label: str):
+    """Create a quiet tqdm subclass that emits clean [PROGRESS] lines."""
+    class _ProgressTqdm(tqdm):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("file", io.StringIO())
+            kwargs.setdefault("disable", False)
+            super().__init__(*args, **kwargs)
+            self._last_reported_pct = -5.0
+            self._last_report_time = 0.0
+
+        def display(self, msg=None, pos=None):
+            return
+
+        def update(self, n=1):
+            res = super().update(n)
+            total = getattr(self, "total", None) or 0
+            if total > 0:
+                frac = min(1.0, max(0.0, float(self.n) / float(total)))
+                local_pct = frac * 100.0
+                now = time.monotonic()
+                if local_pct - self._last_reported_pct >= 2.0 or (now - self._last_report_time >= 1.0 and local_pct > self._last_reported_pct):
+                    self._last_reported_pct = local_pct
+                    self._last_report_time = now
+                    overall = start_pct + (end_pct - start_pct) * frac
+                    _emit_progress(overall, f"{label} ({local_pct:.0f}%)")
+            return res
+
+    return _ProgressTqdm
 
 
 def _md5_b64(path: Path) -> str:
@@ -113,22 +149,28 @@ def _require_file(path: Path, label: str) -> Path:
 def download_corridorkey(root: Path, repo: str, revision: str | None) -> None:
     target = root / "weights"
     target.mkdir(parents=True, exist_ok=True)
-    for name in CORRIDORKEY_FILES:
+    ranges = [(18.0, 34.0), (34.0, 38.0)]
+    for idx, name in enumerate(CORRIDORKEY_FILES):
+        start_pct, end_pct = ranges[min(idx, len(ranges) - 1)]
+        _emit_progress(start_pct, f"Downloading {name}...")
         print(f"[corridorkey] Downloading {repo}/{name}", flush=True)
         downloaded = _retry_download(
             f"CorridorKey checkpoint {name}",
-            lambda name=name: hf_hub_download(
+            lambda name=name, s=start_pct, e=end_pct: hf_hub_download(
                 repo_id=repo,
                 filename=name,
                 revision=revision,
                 local_dir=target,
+                tqdm_class=_make_hf_tqdm_class(s, e, f"Downloading {name}"),
             ),
         )
         _require_file(Path(downloaded), f"CorridorKey checkpoint {name}")
+        _emit_progress(end_pct, f"Verified {name}")
 
 
 def download_cradio(root: Path) -> None:
     target = root / "vfms" / "cradio" / "C-RADIOv4-SO400M"
+    _emit_progress(38.0, "Downloading C-RADIO foundation model...")
     print(f"[c-radio] Downloading {CRADIO_REPO}@{CRADIO_REVISION[:7]}", flush=True)
     _retry_download(
         "C-RADIO foundation model",
@@ -138,17 +180,20 @@ def download_cradio(root: Path) -> None:
             local_dir=target,
             ignore_patterns=["*.pth.tar"],
             max_workers=2,
+            tqdm_class=_make_hf_tqdm_class(38.0, 68.0, "Downloading C-RADIO"),
         ),
     )
     # The app loads the publisher's model class locally, so both code and
     # safetensors weights must be present in the downloaded snapshot.
     for name in ("config.json", "hf_model.py", "model.safetensors"):
         _require_file(target / name, f"C-RADIO {name}")
+    _emit_progress(68.0, "Verified C-RADIO foundation model")
 
 
 def download_moge(root: Path) -> None:
     target = root / "vfms" / "moge"
     target.mkdir(parents=True, exist_ok=True)
+    _emit_progress(68.0, "Downloading MoGe foundation model...")
     print(f"[moge] Downloading {MOGE_REPO}@{MOGE_REVISION[:7]}", flush=True)
     downloaded = _retry_download(
         "MoGe foundation model",
@@ -157,9 +202,11 @@ def download_moge(root: Path) -> None:
             filename="model.pt",
             revision=MOGE_REVISION,
             local_dir=target,
+            tqdm_class=_make_hf_tqdm_class(68.0, 80.0, "Downloading MoGe"),
         ),
     )
     _require_file(Path(downloaded), "MoGe model.pt")
+    _emit_progress(80.0, "Verified MoGe foundation model")
 
 
 def _download_rvm_once(destination: Path) -> Path:
@@ -171,8 +218,22 @@ def _download_rvm_once(destination: Path) -> Path:
     )
     try:
         with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+            total_bytes = int(response.headers.get("Content-Length") or 0)
+            downloaded_bytes = 0
+            last_pct = -5.0
             with temporary.open("wb") as output:
-                shutil.copyfileobj(response, output, length=1 << 20)
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    downloaded_bytes += len(chunk)
+                    if total_bytes > 0:
+                        local_pct = min(100.0, downloaded_bytes * 100.0 / total_bytes)
+                        if local_pct - last_pct >= 2.0 or local_pct >= 100.0:
+                            last_pct = local_pct
+                            overall = 80.0 + 5.0 * (local_pct / 100.0)
+                            _emit_progress(overall, f"Downloading RVM ({local_pct:.0f}%)")
         if not temporary.is_file() or temporary.stat().st_size <= 0:
             raise RuntimeError("The RVM download returned an empty file.")
         if _md5_b64(temporary) != RVM_MD5_B64:

@@ -40,7 +40,6 @@ def _clean_python_env(extra_env=None) -> dict[str, str]:
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env.setdefault("PYTHONNOUSERSITE", "1")
-    env.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     if extra_env:
         env.update(extra_env)
     return env
@@ -533,7 +532,9 @@ def main() -> int:
     # Stage 1: bootstrap Python and the tiny Hugging Face client only. This
     # prevents unrelated GPU/render dependencies from blocking model downloads.
     try:
+        print("[PROGRESS] 4.0 Preparing Python 3.12 runtime...", flush=True)
         engine_python = ensure_engine_python(root, runtime_dir)
+        print("[PROGRESS] 12.0 Installing Hugging Face download client...", flush=True)
         install_downloader_requirements(root, engine_python)
     except Exception as exc:
         print(
@@ -550,6 +551,7 @@ def main() -> int:
     # Stage 2: fetch and verify the model files before attempting optional
     # rendering dependencies. A render-package issue can no longer leave every
     # model folder empty.
+    print("[PROGRESS] 18.0 Downloading CorridorKey and foundation models...", flush=True)
     if not stream_command(
         "Download CorridorKey checkpoint and foundation models",
         [str(engine_python), "-u", str(downloader), "--package_root", str(root)],
@@ -560,6 +562,7 @@ def main() -> int:
     # Stage 3: set up the render environment. If this fails, preserve the
     # downloaded weights and report the distinct exit code to the GUI.
     try:
+        print("[PROGRESS] 86.0 Installing CorridorKey render dependencies...", flush=True)
         install_engine_requirements(root, runtime_dir, engine_python)
     except Exception as exc:
         print(
@@ -569,8 +572,11 @@ def main() -> int:
         )
         return 7
 
+    print("[PROGRESS] 93.0 Preparing CUDA PyTorch runtime...", flush=True)
     prepare_cuda_torch(root, engine_python)
+    print("[PROGRESS] 97.0 Checking FFmpeg...", flush=True)
     prepare_ffmpeg(root)
+    print("[PROGRESS] 100.0 Model files and engine ready.", flush=True)
 
     print("\n[COMPLETE] Model assets are saved under the project's weights/ and vfms/ folders.", flush=True)
     if not find_nvidia_smi():
