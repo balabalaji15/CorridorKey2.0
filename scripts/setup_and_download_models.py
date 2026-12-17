@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 os.environ.setdefault("PIP_DEFAULT_TIMEOUT", "120")
@@ -26,6 +27,11 @@ PYTHON_INSTALLER_URL = (
     f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
     f"python-{PYTHON_VERSION}-amd64.exe"
 )
+PYTHON_EMBED_URL = (
+    f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
+    f"python-{PYTHON_VERSION}-embed-amd64.zip"
+)
+GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 UTILS3D_ARCHIVE = (
     "https://codeload.github.com/EasternJournalist/utils3d/zip/"
     "83bfa5bda008803f6521ce9547f94023b8afeddd"
@@ -187,6 +193,11 @@ def discover_compatible_python(runtime_dir: Path) -> Path | None:
         except (OSError, subprocess.SubprocessError):
             pass
 
+    for cmd_name in ("python3.12", "python3", "python"):
+        found = shutil.which(cmd_name)
+        if found:
+            candidates.append(Path(found))
+
     seen: set[str] = set()
     for candidate in candidates:
         key = str(candidate).casefold()
@@ -196,6 +207,45 @@ def discover_compatible_python(runtime_dir: Path) -> Path | None:
         if candidate.is_file() and python_compatible([str(candidate)]):
             return candidate
     return None
+
+
+def _bootstrap_embedded_python(root: Path, runtime_dir: Path) -> Path:
+    """Fallback: extract official Windows embeddable Python 3.12 + pip."""
+    embed_dir = runtime_dir / "python312_embed"
+    embed_python = embed_dir / "python.exe"
+    if embed_python.is_file() and python_compatible([str(embed_python)], require_pip=True):
+        print(f"[Python] Reusing embedded Python runtime: {embed_python}", flush=True)
+        return embed_python
+
+    zip_path = runtime_dir / f"python-{PYTHON_VERSION}-embed-amd64.zip"
+    get_pip_path = runtime_dir / "get-pip.py"
+    print(f"[Python] Downloading portable Python {PYTHON_VERSION} embeddable archive...", flush=True)
+    req = urllib.request.Request(PYTHON_EMBED_URL, headers={"User-Agent": "CorridorKey-Model-Setup/2.5"})
+    with urllib.request.urlopen(req, timeout=120) as resp, zip_path.open("wb") as out:
+        shutil.copyfileobj(resp, out, length=1 << 20)
+
+    if embed_dir.exists():
+        shutil.rmtree(embed_dir, ignore_errors=True)
+    embed_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(embed_dir)
+
+    pth_file = embed_dir / "python312._pth"
+    if pth_file.is_file():
+        text = pth_file.read_text(encoding="utf-8", errors="replace")
+        text = text.replace("#import site", "import site")
+        pth_file.write_text(text, encoding="utf-8")
+
+    print("[Python] Installing pip into portable Python...", flush=True)
+    pip_req = urllib.request.Request(GET_PIP_URL, headers={"User-Agent": "CorridorKey-Model-Setup/2.5"})
+    with urllib.request.urlopen(pip_req, timeout=120) as resp, get_pip_path.open("wb") as out:
+        shutil.copyfileobj(resp, out, length=1 << 20)
+
+    if not stream_command("Bootstrap pip in portable Python", [str(embed_python), str(get_pip_path), "--no-warn-script-location"], cwd=root):
+        raise RuntimeError("Could not bootstrap pip in portable Python.")
+    if not python_compatible([str(embed_python)], require_pip=True):
+        raise RuntimeError(f"Portable Python setup failed: {embed_python}")
+    return embed_python
 
 
 def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
@@ -253,26 +303,8 @@ def ensure_engine_python(root: Path, runtime_dir: Path) -> Path:
                 )
                 discovered_python = discover_compatible_python(runtime_dir)
             if discovered_python is None:
-                log_excerpt = ""
-                try:
-                    if installer_log.is_file():
-                        installer_lines = installer_log.read_text(
-                            encoding="utf-8", errors="replace").splitlines()
-                        log_excerpt = "\n".join(installer_lines[-35:])
-                except OSError as exc:
-                    log_excerpt = f"Could not read installer log: {exc}"
-                target_items = []
-                try:
-                    target_items = [item.name for item in local_python.parent.iterdir()]
-                except OSError:
-                    pass
-                raise RuntimeError(
-                    f"Python {PYTHON_VERSION} setup did not produce a usable interpreter "
-                    f"(installer exit code {result.returncode}). "
-                    f"Expected: {local_python}. Installer log: {installer_log}. "
-                    f"Target folder contents: {target_items}. "
-                    f"Installer log tail:\n{log_excerpt or '(installer log was not created)'}"
-                )
+                print("[Python] Installer entered maintenance mode or did not register a new path; using portable embeddable Python...", flush=True)
+                return _bootstrap_embedded_python(root, runtime_dir)
             print(f"[Python] Using verified interpreter: {discovered_python}", flush=True)
             base_command = [str(discovered_python)]
 
